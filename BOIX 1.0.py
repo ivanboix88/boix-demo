@@ -1,22 +1,76 @@
 
 import streamlit as st
 import sqlite3
+from database import conectar
+from modules.clientes import (
+    crear_tabla,
+    guardar_cliente,
+    obtener_clientes,
+    actualizar_cliente,
+    eliminar_cliente
+)
+
+from modules.proveedores import (
+    crear_tabla_proveedores,
+    guardar_proveedor,
+    obtener_proveedores,
+    actualizar_proveedor,
+    eliminar_proveedor
+)
+from modules.inventario import (
+    crear_tabla_inventario,
+    obtener_inventario,
+    guardar_producto,
+    actualizar_producto,
+    eliminar_producto
+)
+from modules.movimientos import (
+    crear_tabla_movimientos,
+    registrar_movimiento,
+    obtener_movimientos
+)
+from modules.pedidos import (
+    crear_tabla_pedidos,
+    generar_referencia_pedido,
+    obtener_pedidos,
+    obtener_pedido_por_id
+)
 import pandas as pd
 from datetime import date
 from pathlib import Path
 import altair as alt
-from io import BytesIO
-from reportlab.pdfgen import canvas
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.colors import HexColor
-
-
-# ----------------------------------
-# CONFIGURACIÓN BOIX 1.0
-# ----------------------------------
-
-MODO_DEMO = True
-
+from modules.pedidos import (
+    actualizar_estado_pedido,
+    actualizar_pedido,
+    eliminar_pedido,
+    guardar_pedido,
+    obtener_importe_total_pedidos,
+    obtener_total_pedidos,
+)
+from modules.facturas import (
+    actualizar_estado_factura,
+    crear_tabla_facturas,
+    guardar_factura,
+    obtener_facturas,
+    obtener_pedidos_sin_factura,
+)
+from modules.incidencias import (
+    actualizar_incidencia,
+    crear_tabla_incidencias,
+    editar_incidencia,
+    guardar_incidencia,
+    obtener_incidencia_por_id,
+    obtener_incidencias,
+)
+from modules.pdf import (
+    generar_pdf_clientes,
+    generar_pdf_dashboard,
+    generar_pdf_factura,
+    generar_pdf_incidencias,
+    generar_pdf_inventario,
+    generar_pdf_pedido,
+    generar_pdf_proveedores,
+)
 # ----------------------------------
 # CONFIGURACIÓN
 # ----------------------------------
@@ -48,2322 +102,7 @@ h1, h2, h3 {
 </style>
 """, unsafe_allow_html=True)
 
-# ----------------------------------
-# BASE DE DATOS
-# ----------------------------------
 
-
-
-def conectar():
-    ruta_db = Path(__file__).resolve().parent / "boix.db"
-
-    if MODO_DEMO:
-        conexion = sqlite3.connect(
-            ruta_db.as_uri() + "?mode=ro",
-            uri=True
-        )
-        conexion.execute("PRAGMA query_only = ON")
-        return conexion
-
-    return sqlite3.connect(str(ruta_db))
-
-
-def crear_tabla():
-    conexion = conectar()
-    conexion.execute("""
-        CREATE TABLE IF NOT EXISTS clientes (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            empresa TEXT NOT NULL,
-            nombre TEXT NOT NULL,
-            nif TEXT,
-            email TEXT,
-            telefono TEXT,
-            fecha_alta TEXT
-        )
-    """)
-    conexion.commit()
-    conexion.close()
-
-
-def crear_tabla_proveedores():
-    conexion = conectar()
-    conexion.execute("""
-        CREATE TABLE IF NOT EXISTS proveedores (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            empresa TEXT NOT NULL,
-            contacto TEXT NOT NULL,
-            nif TEXT,
-            email TEXT,
-            telefono TEXT,
-            direccion TEXT,
-            categoria TEXT,
-            fecha_alta TEXT
-        )
-    """)
-    conexion.commit()
-    conexion.close()
-
-
-def crear_tabla_pedidos():
-    conexion = conectar()
-
-    conexion.execute("""
-        CREATE TABLE IF NOT EXISTS pedidos (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            referencia TEXT UNIQUE NOT NULL,
-            proveedor_id INTEGER NOT NULL,
-            fecha_pedido TEXT NOT NULL,
-            fecha_entrega TEXT,
-            estado TEXT NOT NULL DEFAULT 'Pendiente',
-            observaciones TEXT
-        )
-    """)
-
-    conexion.execute("""
-        CREATE TABLE IF NOT EXISTS lineas_pedido (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            pedido_id INTEGER NOT NULL,
-            producto TEXT NOT NULL,
-            cantidad REAL NOT NULL,
-            precio_unitario REAL NOT NULL
-        )
-    """)
-
-    columnas = [
-        fila[1]
-        for fila in conexion.execute(
-            "PRAGMA table_info(lineas_pedido)"
-        ).fetchall()
-    ]
-
-    if "producto_id" not in columnas:
-        conexion.execute("""
-            ALTER TABLE lineas_pedido
-            ADD COLUMN producto_id INTEGER
-        """)
-
-    if "recepcion_registrada" not in columnas:
-        conexion.execute("""
-            ALTER TABLE lineas_pedido
-            ADD COLUMN recepcion_registrada INTEGER
-            NOT NULL DEFAULT 0
-        """)
-
-    conexion.commit()
-    conexion.close()
-
-
-
-
-
-
-
-# ----------------------------------
-# INVENTARIO
-# ----------------------------------
-
-def crear_tabla_inventario():
-    conexion = conectar()
-
-    conexion.execute("""
-        CREATE TABLE IF NOT EXISTS inventario (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            referencia TEXT UNIQUE NOT NULL,
-            producto TEXT NOT NULL,
-            categoria TEXT,
-            proveedor_id INTEGER,
-            ubicacion TEXT,
-            stock_actual REAL NOT NULL DEFAULT 0,
-            stock_minimo REAL NOT NULL DEFAULT 0,
-            precio_unitario REAL NOT NULL DEFAULT 0,
-            fecha_alta TEXT
-        )
-    """)
-
-    conexion.commit()
-    conexion.close()
-
-
-def obtener_inventario():
-    conexion = conectar()
-
-    datos = pd.read_sql_query("""
-        SELECT i.*, p.empresa AS proveedor
-        FROM inventario i
-        LEFT JOIN proveedores p
-        ON i.proveedor_id = p.id
-        ORDER BY i.referencia
-    """, conexion)
-
-    conexion.close()
-    return datos
-
-
-def guardar_producto(referencia, producto, categoria,
-                     proveedor_id, ubicacion, stock_actual,
-                     stock_minimo, precio_unitario):
-
-    conexion = conectar()
-
-    with conexion:
-        conexion.execute("""
-            INSERT INTO inventario
-            (referencia, producto, categoria, proveedor_id,
-             ubicacion, stock_actual, stock_minimo,
-             precio_unitario, fecha_alta)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            referencia, producto, categoria,
-            proveedor_id, ubicacion, stock_actual,
-            stock_minimo, precio_unitario,
-            str(date.today())
-        ))
-
-    conexion.close()
-
-
-
-
-def actualizar_producto(id_producto, referencia, producto,
-                        categoria, proveedor_id, ubicacion,
-                        stock_actual, stock_minimo,
-                        precio_unitario):
-
-    conexion = conectar()
-
-    try:
-        with conexion:
-            conexion.execute("""
-                UPDATE inventario
-                SET referencia = ?,
-                    producto = ?,
-                    categoria = ?,
-                    proveedor_id = ?,
-                    ubicacion = ?,
-                    stock_minimo = ?,
-                    precio_unitario = ?
-                WHERE id = ?
-            """, (
-                referencia, producto, categoria,
-                proveedor_id, ubicacion,
-                stock_minimo,
-                precio_unitario, id_producto
-            ))
-    finally:
-        conexion.close()
-
-
-
-
-def eliminar_producto(id_producto):
-
-    conexion = conectar()
-
-    try:
-        with conexion:
-
-            conexion.execute("BEGIN IMMEDIATE")
-
-            pedidos = conexion.execute("""
-                SELECT COUNT(*)
-                FROM lineas_pedido
-                WHERE producto_id = ?
-            """, (id_producto,)).fetchone()[0]
-
-            movimientos = conexion.execute("""
-                SELECT COUNT(*)
-                FROM movimientos
-                WHERE producto_id = ?
-            """, (id_producto,)).fetchone()[0]
-
-            if pedidos > 0 or movimientos > 0:
-                raise ValueError(
-                    "No se puede eliminar un producto "
-                    "con pedidos o movimientos registrados."
-                )
-
-            conexion.execute("""
-                DELETE FROM inventario
-                WHERE id = ?
-            """, (id_producto,))
-
-    finally:
-        conexion.close()
-
-
-
-
-
-
-# ----------------------------------
-# MOVIMIENTOS DE ALMACÉN
-# ----------------------------------
-
-def crear_tabla_movimientos():
-
-    conexion = conectar()
-
-    conexion.execute("""
-        CREATE TABLE IF NOT EXISTS movimientos (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            producto_id INTEGER NOT NULL,
-            referencia TEXT NOT NULL,
-            producto TEXT NOT NULL,
-            tipo TEXT NOT NULL,
-            cantidad REAL NOT NULL,
-            stock_anterior REAL NOT NULL,
-            stock_resultante REAL NOT NULL,
-            fecha TEXT NOT NULL,
-            motivo TEXT,
-            observaciones TEXT
-        )
-    """)
-
-    conexion.commit()
-    conexion.close()
-
-
-
-def registrar_movimiento(producto_id, tipo, cantidad,
-                          motivo, observaciones):
-
-    conexion = conectar()
-
-    try:
-        with conexion:
-
-            conexion.execute("BEGIN IMMEDIATE")
-
-            registro = conexion.execute("""
-                SELECT referencia, producto, stock_actual
-                FROM inventario
-                WHERE id = ?
-            """, (producto_id,)).fetchone()
-
-            if registro is None:
-                raise ValueError("El producto no existe.")
-
-            if cantidad <= 0:
-                raise ValueError("La cantidad debe ser positiva.")
-
-            referencia, producto, stock_anterior = registro
-
-            if tipo == "Entrada":
-
-                stock_resultante = stock_anterior + cantidad
-
-            elif tipo == "Salida":
-
-                if cantidad > stock_anterior:
-                    raise ValueError("Stock insuficiente.")
-
-                stock_resultante = stock_anterior - cantidad
-
-            else:
-                raise ValueError("Movimiento no válido.")
-
-            conexion.execute("""
-                UPDATE inventario
-                SET stock_actual = ?
-                WHERE id = ?
-            """, (stock_resultante, producto_id))
-
-            conexion.execute("""
-                INSERT INTO movimientos
-                (producto_id, referencia, producto, tipo,
-                 cantidad, stock_anterior, stock_resultante,
-                 fecha, motivo, observaciones)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                producto_id,
-                referencia,
-                producto,
-                tipo,
-                cantidad,
-                stock_anterior,
-                stock_resultante,
-                str(date.today()),
-                motivo,
-                observaciones
-            ))
-
-    finally:
-        conexion.close()
-
-
-def obtener_movimientos():
-
-    conexion = conectar()
-
-    datos = pd.read_sql_query("""
-        SELECT *
-        FROM movimientos
-        ORDER BY id DESC
-    """, conexion)
-
-    conexion.close()
-
-    return datos
-
-
-
-def guardar_proveedor(empresa, contacto, nif, email, telefono, direccion, categoria):
-    conexion = conectar()
-    conexion.execute("""
-        INSERT INTO proveedores
-        (empresa, contacto, nif, email, telefono, direccion, categoria, fecha_alta)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        empresa, contacto, nif, email, telefono,
-        direccion, categoria, str(date.today())
-    ))
-    conexion.commit()
-    conexion.close()
-
-
-
-def obtener_proveedores():
-    conexion = conectar()
-    datos = pd.read_sql_query(
-        "SELECT * FROM proveedores ORDER BY id DESC",
-        conexion
-    )
-    conexion.close()
-    return datos
-
-def actualizar_proveedor(id_proveedor, empresa, contacto, nif, email, telefono, direccion, categoria):
-    conexion = conectar()
-
-    conexion.execute("""
-        UPDATE proveedores
-        SET empresa = ?, contacto = ?, nif = ?, email = ?,
-            telefono = ?, direccion = ?, categoria = ?
-        WHERE id = ?
-    """, (
-        empresa, contacto, nif, email,
-        telefono, direccion, categoria, id_proveedor
-    ))
-
-    conexion.commit()
-    conexion.close()
-
-
-def eliminar_proveedor(id_proveedor):
-    conexion = conectar()
-
-    try:
-        with conexion:
-            conexion.execute("BEGIN IMMEDIATE")
-
-            pedidos = conexion.execute(
-                "SELECT COUNT(*) FROM pedidos WHERE proveedor_id = ?",
-                (id_proveedor,)
-            ).fetchone()[0]
-
-            facturas = conexion.execute(
-                "SELECT COUNT(*) FROM facturas WHERE proveedor_id = ?",
-                (id_proveedor,)
-            ).fetchone()[0]
-
-            productos = conexion.execute(
-                "SELECT COUNT(*) FROM inventario WHERE proveedor_id = ?",
-                (id_proveedor,)
-            ).fetchone()[0]
-
-            incidencias = conexion.execute(
-                "SELECT COUNT(*) FROM incidencias WHERE proveedor_id = ?",
-                (id_proveedor,)
-            ).fetchone()[0]
-
-            if pedidos or facturas or productos or incidencias:
-                raise ValueError(
-                    "No se puede eliminar este proveedor porque "
-                    "tiene pedidos, facturas, productos o "
-                    "incidencias asociados."
-                )
-
-            conexion.execute(
-                "DELETE FROM proveedores WHERE id = ?",
-                (id_proveedor,)
-            )
-
-    finally:
-        conexion.close()
-
-def guardar_cliente(empresa, nombre, nif, email, telefono):
-
-    if MODO_DEMO:
-        raise PermissionError(
-            "Modo demostración: no se permite modificar los datos."
-        )
-
-    conexion = conectar()
-    conexion.execute("""
-        INSERT INTO clientes
-        (empresa, nombre, nif, email, telefono, fecha_alta)
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, (empresa, nombre, nif, email, telefono, str(date.today())))
-    conexion.commit()
-    conexion.close()
-
-
-def obtener_clientes():
-    conexion = conectar()
-    datos = pd.read_sql_query(
-        "SELECT * FROM clientes ORDER BY id DESC",
-        conexion
-    )
-    conexion.close()
-    return datos
-
-def actualizar_cliente(id_cliente, empresa, nombre, nif, email, telefono):
-    conexion = conectar()
-    conexion.execute("""
-        UPDATE clientes
-        SET empresa=?, nombre=?, nif=?, email=?, telefono=?
-        WHERE id=?
-    """, (empresa, nombre, nif, email, telefono, id_cliente))
-    conexion.commit()
-    conexion.close()
-
-def eliminar_cliente(id_cliente):
-    conexion = conectar()
-    conexion.execute(
-        "DELETE FROM clientes WHERE id=?",
-        (id_cliente,)
-    )
-    conexion.commit()
-    conexion.close()
-# ----------------------------------
-# BASE DE DATOS DE FACTURACIÓN
-# ----------------------------------
-
-# ----------------------------------
-# BASE DE DATOS DE INCIDENCIAS
-# ----------------------------------
-
-# ----------------------------------
-# FUNCIONES DE INCIDENCIAS
-# ----------------------------------
-
-def generar_referencia_incidencia():
-    conexion = conectar()
-
-    try:
-        anio = date.today().year
-        prefijo = f"INC-{anio}-"
-
-        resultado = conexion.execute(
-            """
-            SELECT referencia
-            FROM incidencias
-            WHERE referencia LIKE ?
-            ORDER BY id DESC
-            """,
-            (f"{prefijo}%",)
-        ).fetchall()
-
-        numeros = []
-
-        for (referencia,) in resultado:
-            try:
-                numeros.append(int(referencia.split("-")[-1]))
-            except (ValueError, AttributeError):
-                continue
-
-        siguiente = max(numeros, default=0) + 1
-
-        return f"{prefijo}{siguiente:04d}"
-
-    finally:
-        conexion.close()
-
-
-def guardar_incidencia(
-    titulo,
-    descripcion,
-    tipo,
-    prioridad,
-    proveedor_id,
-    pedido_id,
-    responsable,
-    observaciones
-):
-    conexion = conectar()
-
-    try:
-        referencia = generar_referencia_incidencia()
-
-        conexion.execute(
-            """
-            INSERT INTO incidencias (
-                referencia,
-                titulo,
-                descripcion,
-                tipo,
-                prioridad,
-                estado,
-                proveedor_id,
-                pedido_id,
-                fecha_apertura,
-                responsable,
-                observaciones
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                referencia,
-                titulo,
-                descripcion,
-                tipo,
-                prioridad,
-                "Abierta",
-                proveedor_id,
-                pedido_id,
-                date.today().isoformat(),
-                responsable,
-                observaciones
-            )
-        )
-
-        conexion.commit()
-        return referencia
-
-    finally:
-        conexion.close()
-
-
-def actualizar_incidencia(id_incidencia, estado, solucion):
-
-    conexion = conectar()
-
-    try:
-        fecha_resolucion = (
-            date.today().isoformat()
-            if estado == "Resuelta"
-            else None
-        )
-
-        conexion.execute(
-            """
-            UPDATE incidencias
-            SET estado = ?,
-                solucion = ?,
-                fecha_resolucion = ?
-            WHERE id = ?
-            """,
-            (
-                estado,
-                solucion,
-                fecha_resolucion,
-                id_incidencia
-            )
-        )
-
-        conexion.commit()
-
-    finally:
-        conexion.close()
-
-def obtener_incidencia_por_id(id_incidencia):
-    conexion = conectar()
-    try:
-        return conexion.execute(
-            """
-            SELECT titulo, descripcion, tipo, prioridad,
-                   responsable, observaciones
-            FROM incidencias
-            WHERE id = ?
-            """,
-            (id_incidencia,)
-        ).fetchone()
-    finally:
-        conexion.close()
-
-
-def editar_incidencia(id_incidencia, titulo, descripcion,
-                     tipo, prioridad, responsable, observaciones):
-    conexion = conectar()
-    try:
-        with conexion:
-            conexion.execute(
-                """
-                UPDATE incidencias
-                SET titulo = ?,
-                    descripcion = ?,
-                    tipo = ?,
-                    prioridad = ?,
-                    responsable = ?,
-                    observaciones = ?
-                WHERE id = ?
-                """,
-                (
-                    titulo, descripcion, tipo, prioridad,
-                    responsable, observaciones, id_incidencia
-                )
-            )
-    finally:
-        conexion.close()
-
-def obtener_incidencias():
-    conexion = conectar()
-
-    try:
-        return pd.read_sql_query(
-            """
-            SELECT
-                i.id,
-                i.referencia,
-                i.titulo,
-                i.tipo,
-                i.prioridad,
-                i.estado,
-                i.fecha_apertura,
-                i.fecha_resolucion,
-                i.responsable,
-                p.empresa AS proveedor
-            FROM incidencias i
-            LEFT JOIN proveedores p
-                ON i.proveedor_id = p.id
-            ORDER BY i.id DESC
-            """,
-            conexion
-        )
-
-    finally:
-        conexion.close()
-
-def crear_tabla_incidencias():
-
-    conexion = conectar()
-
-    try:
-        conexion.execute("""
-            CREATE TABLE IF NOT EXISTS incidencias (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                referencia TEXT UNIQUE NOT NULL,
-                titulo TEXT NOT NULL,
-                descripcion TEXT NOT NULL,
-                tipo TEXT NOT NULL,
-                prioridad TEXT NOT NULL,
-                estado TEXT NOT NULL DEFAULT 'Abierta',
-                proveedor_id INTEGER,
-                pedido_id INTEGER,
-                fecha_apertura TEXT NOT NULL,
-                fecha_resolucion TEXT,
-                responsable TEXT,
-                solucion TEXT,
-                observaciones TEXT,
-                FOREIGN KEY (proveedor_id)
-                    REFERENCES proveedores(id),
-                FOREIGN KEY (pedido_id)
-                    REFERENCES pedidos(id)
-            )
-        """)
-
-        conexion.commit()
-
-    finally:
-        conexion.close()
-
-def crear_tabla_facturas():
-
-    conexion = conectar()
-
-    conexion.execute("""
-        CREATE TABLE IF NOT EXISTS facturas (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            referencia TEXT UNIQUE NOT NULL,
-            numero_proveedor TEXT NOT NULL,
-            pedido_id INTEGER UNIQUE NOT NULL,
-            proveedor_id INTEGER NOT NULL,
-            proveedor TEXT NOT NULL,
-            fecha_emision TEXT NOT NULL,
-            fecha_vencimiento TEXT NOT NULL,
-            base_imponible REAL NOT NULL,
-            iva REAL NOT NULL,
-            cuota_iva REAL NOT NULL,
-            importe_total REAL NOT NULL,
-            estado TEXT NOT NULL DEFAULT 'Pendiente',
-            fecha_pago TEXT,
-            observaciones TEXT
-        )
-    """)
-
-    conexion.commit()
-    conexion.close()
-
-if not MODO_DEMO:
-    crear_tabla()
-    crear_tabla_proveedores()
-    crear_tabla_pedidos()
-    crear_tabla_inventario()
-    crear_tabla_movimientos()
-    crear_tabla_facturas()
-    crear_tabla_incidencias()
-
-# ----------------------------------
-# FUNCIONES DE PEDIDOS
-# ----------------------------------
-def generar_referencia_pedido():
-    conexion = conectar()
-    try:
-        prefijo = f"PED-{date.today().year}-"
-
-        resultado = conexion.execute("""
-            SELECT MAX(CAST(SUBSTR(referencia, ?) AS INTEGER))
-            FROM pedidos
-            WHERE referencia LIKE ?
-        """, (len(prefijo) + 1, prefijo + "%")).fetchone()
-
-        siguiente = (resultado[0] or 0) + 1
-
-        referencia = f"{prefijo}{siguiente:03d}"
-
-        while conexion.execute(
-            "SELECT 1 FROM pedidos WHERE referencia = ?",
-            (referencia,)
-        ).fetchone():
-            siguiente += 1
-            referencia = f"{prefijo}{siguiente:03d}"
-
-        return referencia
-    finally:
-        conexion.close()
-
-def obtener_pedidos():
-    conexion = conectar()
-    datos = pd.read_sql_query("""
-        SELECT p.id, p.referencia, pr.empresa AS proveedor,
-               p.fecha_pedido, p.fecha_entrega, p.estado, p.observaciones
-        FROM pedidos p
-        LEFT JOIN proveedores pr ON pr.id = p.proveedor_id
-        ORDER BY p.id DESC
-    """, conexion)
-    conexion.close()
-    return datos
-
-
-def obtener_pedido_por_id(id_pedido):
-    conexion = conectar()
-    pedido = pd.read_sql_query("""
-    SELECT p.*, pr.empresa AS proveedor
-    FROM pedidos p
-    LEFT JOIN proveedores pr ON pr.id = p.proveedor_id
-    WHERE p.id = ?
-""", conexion, params=(id_pedido,))
-    lineas = pd.read_sql_query(
-        "SELECT * FROM lineas_pedido WHERE pedido_id = ?",
-        conexion,
-        params=(id_pedido,)
-    )
-    conexion.close()
-    return pedido, lineas
-
-
-
-def guardar_pedido(referencia, proveedor_id, fecha_pedido,
-                  fecha_entrega, estado, observaciones,
-                  producto, cantidad, precio_unitario,
-                  producto_id=None):
-
-    conexion = conectar()
-
-    try:
-        with conexion:
-
-            cursor = conexion.execute("""
-                INSERT INTO pedidos
-                (referencia, proveedor_id, fecha_pedido,
-                 fecha_entrega, estado, observaciones)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (
-                referencia,
-                proveedor_id,
-                str(fecha_pedido),
-                str(fecha_entrega) if fecha_entrega else None,
-                estado,
-                observaciones
-            ))
-
-            id_pedido = cursor.lastrowid
-
-            conexion.execute("""
-                INSERT INTO lineas_pedido
-                (pedido_id, producto, cantidad,
-                 precio_unitario, producto_id,
-                 recepcion_registrada)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (
-                id_pedido,
-                producto,
-                cantidad,
-                precio_unitario,
-                producto_id,
-                0
-            ))
-
-
-            if estado == "Entregado":
-                registrar_recepcion_pedido(
-                    conexion,
-                    id_pedido
-                )
-
-        return id_pedido
-
-    finally:
-        conexion.close()
-
-
-
-
-
-
-def actualizar_pedido(id_pedido, proveedor_id, fecha_pedido,
-                      fecha_entrega, estado, observaciones,
-                      producto, cantidad, precio_unitario):
-
-    conexion = conectar()
-
-    try:
-        with conexion:
-
-            conexion.execute("BEGIN IMMEDIATE")
-            factura = conexion.execute("""
-                SELECT id FROM facturas
-                WHERE pedido_id = ?
-            """, (id_pedido,)).fetchone()
-
-            if factura:
-                raise ValueError(
-                    "No se puede modificar un pedido ya facturado."
-                )
-            recepcion = conexion.execute("""
-                SELECT COUNT(*)
-                FROM lineas_pedido
-                WHERE pedido_id = ?
-                AND recepcion_registrada = 1
-            """, (id_pedido,)).fetchone()[0]
-
-            if recepcion > 0:
-                raise ValueError(
-                    "No se puede editar un pedido "
-                    "que ya ha generado una entrada de stock."
-                )
-
-            conexion.execute("""
-                UPDATE pedidos
-                SET proveedor_id = ?,
-                    fecha_pedido = ?,
-                    fecha_entrega = ?,
-                    estado = ?,
-                    observaciones = ?
-                WHERE id = ?
-            """, (
-                proveedor_id,
-                str(fecha_pedido),
-                str(fecha_entrega) if fecha_entrega else None,
-                estado,
-                observaciones,
-                id_pedido
-            ))
-
-            conexion.execute("""
-                UPDATE lineas_pedido
-                SET producto = ?,
-                    cantidad = ?,
-                    precio_unitario = ?
-                WHERE pedido_id = ?
-            """, (
-                producto,
-                cantidad,
-                precio_unitario,
-                id_pedido
-            ))
-
-            if estado == "Entregado":
-                registrar_recepcion_pedido(conexion, id_pedido)
-
-    finally:
-        conexion.close()
-
-
-
-
-def eliminar_pedido(id_pedido):
-
-    conexion = conectar()
-
-    try:
-        with conexion:
-
-            conexion.execute("BEGIN IMMEDIATE")
-            factura = conexion.execute("""
-                SELECT id FROM facturas
-                WHERE pedido_id = ?
-            """, (id_pedido,)).fetchone()
-
-            if factura:
-                raise ValueError(
-                    "No se puede eliminar un pedido ya facturado."
-                )
-            recepcion = conexion.execute("""
-                SELECT COUNT(*)
-                FROM lineas_pedido
-                WHERE pedido_id = ?
-                AND recepcion_registrada = 1
-            """, (id_pedido,)).fetchone()[0]
-
-            if recepcion > 0:
-                raise ValueError(
-                    "No se puede eliminar un pedido "
-                    "que ya ha generado una entrada de stock."
-                )
-
-            conexion.execute(
-                "DELETE FROM lineas_pedido WHERE pedido_id = ?",
-                (id_pedido,)
-            )
-
-            conexion.execute(
-                "DELETE FROM pedidos WHERE id = ?",
-                (id_pedido,)
-            )
-
-    finally:
-        conexion.close()
-
-
-
-
-def registrar_recepcion_pedido(conexion, id_pedido):
-
-    lineas = conexion.execute("""
-        SELECT id, producto_id, cantidad
-        FROM lineas_pedido
-        WHERE pedido_id = ?
-        AND producto_id IS NOT NULL
-        AND recepcion_registrada = 0
-    """, (id_pedido,)).fetchall()
-
-    for id_linea, producto_id, cantidad in lineas:
-
-        registro = conexion.execute("""
-            SELECT referencia, producto, stock_actual
-            FROM inventario
-            WHERE id = ?
-        """, (producto_id,)).fetchone()
-
-        if registro is None:
-            raise ValueError("El producto no existe en inventario.")
-
-        referencia, producto, stock_anterior = registro
-        stock_resultante = stock_anterior + cantidad
-
-        conexion.execute("""
-            UPDATE inventario
-            SET stock_actual = ?
-            WHERE id = ?
-        """, (stock_resultante, producto_id))
-
-        conexion.execute("""
-            INSERT INTO movimientos
-            (producto_id, referencia, producto, tipo,
-             cantidad, stock_anterior, stock_resultante,
-             fecha, motivo, observaciones)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            producto_id,
-            referencia,
-            producto,
-            "Entrada",
-            cantidad,
-            stock_anterior,
-            stock_resultante,
-            str(date.today()),
-            "Recepción de pedido",
-            f"Pedido ID: {id_pedido}"
-        ))
-
-        conexion.execute("""
-            UPDATE lineas_pedido
-            SET recepcion_registrada = 1
-            WHERE id = ?
-        """, (id_linea,))
-
-
-
-
-def actualizar_estado_pedido(id_pedido, nuevo_estado):
-
-    conexion = conectar()
-
-    try:
-        with conexion:
-
-            conexion.execute("BEGIN IMMEDIATE")
-            factura = conexion.execute("""
-                SELECT id FROM facturas
-                WHERE pedido_id = ?
-            """, (id_pedido,)).fetchone()
-
-            if factura and nuevo_estado == "Cancelado":
-                raise ValueError(
-                    "No se puede cancelar un pedido ya facturado."
-                )
-            recepcion = conexion.execute("""
-                SELECT COUNT(*)
-                FROM lineas_pedido
-                WHERE pedido_id = ?
-                AND recepcion_registrada = 1
-            """, (id_pedido,)).fetchone()[0]
-
-            if recepcion > 0 and nuevo_estado != "Entregado":
-                raise ValueError(
-                    "No se puede cambiar el estado de un pedido recibido."
-                )
-
-            conexion.execute("""
-                UPDATE pedidos
-                SET estado = ?
-                WHERE id = ?
-            """, (nuevo_estado, id_pedido))
-
-            if nuevo_estado == "Entregado":
-                registrar_recepcion_pedido(conexion, id_pedido)
-
-    finally:
-        conexion.close()
-
-
-
-def obtener_total_pedidos():
-    conexion = conectar()
-    total = conexion.execute(
-        "SELECT COUNT(*) FROM pedidos"
-    ).fetchone()[0]
-    conexion.close()
-    return total
-# ----------------------------------
-# FUNCIONES DE FACTURACIÓN
-# ----------------------------------
-
-def obtener_facturas():
-
-    conexion = conectar()
-
-    datos = pd.read_sql_query("""
-        SELECT f.*, p.referencia AS pedido
-        FROM facturas f
-        LEFT JOIN pedidos p
-        ON f.pedido_id = p.id
-        ORDER BY f.id DESC
-    """, conexion)
-
-    conexion.close()
-
-    return datos
-
-
-def obtener_pedidos_sin_factura():
-
-    conexion = conectar()
-
-    datos = pd.read_sql_query("""
-        SELECT p.id, p.referencia,
-               p.proveedor_id,
-               pr.empresa AS proveedor,
-               COALESCE(
-                   SUM(lp.cantidad * lp.precio_unitario), 0
-               ) AS base_imponible
-        FROM pedidos p
-        INNER JOIN proveedores pr
-            ON p.proveedor_id = pr.id
-        INNER JOIN lineas_pedido lp
-            ON p.id = lp.pedido_id
-        LEFT JOIN facturas f
-            ON p.id = f.pedido_id
-        WHERE f.id IS NULL
-        AND p.estado != 'Cancelado'
-        GROUP BY p.id
-        ORDER BY p.id DESC
-    """, conexion)
-
-    conexion.close()
-
-    return datos
-
-
-def generar_referencia_factura(conexion):
-
-    prefijo = f"FAC-{date.today().year}-"
-
-    resultado = conexion.execute("""
-        SELECT MAX(CAST(SUBSTR(referencia, ?) AS INTEGER))
-        FROM facturas
-        WHERE referencia LIKE ?
-    """, (
-        len(prefijo) + 1,
-        prefijo + "%"
-    )).fetchone()
-
-    siguiente = (resultado[0] or 0) + 1
-
-    return f"{prefijo}{siguiente:04d}"
-
-
-def guardar_factura(pedido_id, numero_proveedor,
-                    fecha_emision, fecha_vencimiento,
-                    iva, observaciones):
-
-    conexion = conectar()
-
-    try:
-        with conexion:
-
-            conexion.execute("BEGIN IMMEDIATE")
-
-            if fecha_vencimiento < fecha_emision:
-                raise ValueError(
-                    "El vencimiento no puede ser anterior a la emisión."
-                )
-
-            if not numero_proveedor.strip():
-                raise ValueError(
-                    "Introduce el número de factura del proveedor."
-                )
-
-            pedido = conexion.execute("""
-                SELECT p.proveedor_id, pr.empresa,
-                       SUM(lp.cantidad * lp.precio_unitario)
-                FROM pedidos p
-                INNER JOIN proveedores pr
-                    ON p.proveedor_id = pr.id
-                INNER JOIN lineas_pedido lp
-                    ON p.id = lp.pedido_id
-                WHERE p.id = ?
-                AND p.estado != 'Cancelado'
-                GROUP BY p.id
-            """, (pedido_id,)).fetchone()
-
-            if pedido is None:
-                raise ValueError("Pedido no disponible.")
-
-            proveedor_id, proveedor, base_imponible = pedido
-
-            existe = conexion.execute("""
-                SELECT id FROM facturas
-                WHERE pedido_id = ?
-                OR (proveedor_id = ? AND numero_proveedor = ?)
-            """, (
-                pedido_id,
-                proveedor_id,
-                numero_proveedor.strip()
-            )).fetchone()
-
-            if existe:
-                raise ValueError("La factura ya está registrada.")
-
-            base_imponible = round(base_imponible, 2)
-            cuota_iva = round(base_imponible * iva / 100, 2)
-            importe_total = round(base_imponible + cuota_iva, 2)
-
-            referencia = generar_referencia_factura(conexion)
-
-            conexion.execute("""
-                INSERT INTO facturas (
-                    referencia, numero_proveedor,
-                    pedido_id, proveedor_id, proveedor,
-                    fecha_emision, fecha_vencimiento,
-                    base_imponible, iva, cuota_iva,
-                    importe_total, estado, observaciones
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                referencia,
-                numero_proveedor.strip(),
-                pedido_id,
-                proveedor_id,
-                proveedor,
-                str(fecha_emision),
-                str(fecha_vencimiento),
-                base_imponible,
-                iva,
-                cuota_iva,
-                importe_total,
-                "Pendiente",
-                observaciones
-            ))
-
-        return referencia
-
-    finally:
-        conexion.close()
-
-def generar_pdf_dashboard():
-
-    from reportlab.platypus import (
-        SimpleDocTemplate, Paragraph, Table,
-        TableStyle, Spacer
-    )
-    from reportlab.lib.styles import (
-        getSampleStyleSheet, ParagraphStyle
-    )
-    from reportlab.lib import colors
-
-    clientes = obtener_clientes()
-    proveedores = obtener_proveedores()
-    pedidos = obtener_pedidos()
-
-    total_pedidos = obtener_total_pedidos()
-    importe_total = obtener_importe_total_pedidos()
-
-    estados = [
-        "Pendiente",
-        "En preparación",
-        "Enviado",
-        "Entregado",
-        "Cancelado"
-    ]
-
-    conteo = pedidos["estado"].value_counts()
-
-    buffer = BytesIO()
-
-    documento = SimpleDocTemplate(
-        buffer,
-        pagesize=A4,
-        rightMargin=45,
-        leftMargin=45,
-        topMargin=45,
-        bottomMargin=45
-    )
-
-    estilos = getSampleStyleSheet()
-
-    estilos.add(ParagraphStyle(
-        name="DashboardTitulo",
-        fontName="Helvetica-Bold",
-        fontSize=22,
-        textColor=HexColor("#10243A"),
-        spaceAfter=18
-    ))
-
-    elementos = [
-        Paragraph(
-            "BOIX | INFORME DE ACTIVIDAD",
-            estilos["DashboardTitulo"]
-        ),
-        Paragraph(
-            f"Fecha de emisión: {date.today():%d/%m/%Y}",
-            estilos["Normal"]
-        ),
-        Spacer(1, 25),
-        Paragraph(
-            "1. Indicadores generales",
-            estilos["Heading2"]
-        ),
-        Spacer(1, 12)
-    ]
-
-    indicadores = [
-        ["Indicador", "Resultado"],
-        ["Clientes registrados", str(len(clientes))],
-        ["Proveedores registrados", str(len(proveedores))],
-        ["Pedidos registrados", str(total_pedidos)],
-        ["Volumen de pedidos", f"{importe_total:,.2f} EUR"]
-    ]
-
-    def crear_tabla(datos):
-
-        tabla = Table(
-            datos,
-            colWidths=[310, 190],
-            repeatRows=1
-        )
-
-        tabla.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0),
-             HexColor("#10243A")),
-            ("TEXTCOLOR", (0, 0), (-1, 0),
-             colors.white),
-            ("FONTNAME", (0, 0), (-1, 0),
-             "Helvetica-Bold"),
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("TOPPADDING", (0, 0), (-1, -1), 10),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1),
-             [colors.white, HexColor("#F4F7FB")]),
-            ("LINEBELOW", (0, 0), (-1, -1),
-             0.3, HexColor("#DCE3EB"))
-        ]))
-
-        return tabla
-
-    elementos.append(crear_tabla(indicadores))
-    elementos.append(Spacer(1, 30))
-
-    elementos.append(
-        Paragraph(
-            "2. Seguimiento de pedidos",
-            estilos["Heading2"]
-        )
-    )
-
-    elementos.append(Spacer(1, 12))
-
-    seguimiento = [["Estado", "Número de pedidos"]]
-
-    for estado in estados:
-        seguimiento.append([
-            estado,
-            str(int(conteo.get(estado, 0)))
-        ])
-
-    elementos.append(crear_tabla(seguimiento))
-    elementos.append(Spacer(1, 30))
-
-    elementos.append(
-        Paragraph(
-            "3. Resumen ejecutivo",
-            estilos["Heading2"]
-        )
-    )
-
-    elementos.append(Spacer(1, 10))
-
-    elementos.append(
-        Paragraph(
-            f"BOIX registra actualmente {total_pedidos} "
-            f"pedidos, con un volumen económico acumulado "
-            f"de {importe_total:,.2f} EUR. "
-            f"El sistema cuenta con {len(proveedores)} "
-            f"proveedores y {len(clientes)} clientes registrados.",
-            estilos["Normal"]
-        )
-    )
-
-    elementos.append(Spacer(1, 35))
-
-    elementos.append(
-        Paragraph(
-            "BOIX ERP | Informe interno de gestión empresarial",
-            estilos["Normal"]
-        )
-    )
-
-    documento.build(elementos)
-
-    buffer.seek(0)
-    return buffer.getvalue()
-
-def generar_pdf_proveedores():
-
-    from reportlab.platypus import (
-        SimpleDocTemplate, Paragraph, Table,
-        TableStyle, Spacer
-    )
-    from reportlab.lib.styles import (
-        getSampleStyleSheet, ParagraphStyle
-    )
-    from reportlab.lib import colors
-    from xml.sax.saxutils import escape
-
-    proveedores = obtener_proveedores()
-    buffer = BytesIO()
-
-    documento = SimpleDocTemplate(
-        buffer,
-        pagesize=A4,
-        rightMargin=35,
-        leftMargin=35,
-        topMargin=45,
-        bottomMargin=45
-    )
-
-    estilos = getSampleStyleSheet()
-
-    estilos.add(ParagraphStyle(
-        name="ProveedoresTitulo",
-        fontName="Helvetica-Bold",
-        fontSize=22,
-        textColor=HexColor("#10243A"),
-        spaceAfter=15
-    ))
-
-    estilos.add(ParagraphStyle(
-        name="ProveedoresCelda",
-        fontName="Helvetica",
-        fontSize=8,
-        leading=11,
-        wordWrap="CJK"
-    ))
-
-    elementos = [
-        Paragraph(
-            "BOIX | DIRECTORIO DE PROVEEDORES",
-            estilos["ProveedoresTitulo"]
-        ),
-        Paragraph(
-            f"Fecha de emisión: {date.today():%d/%m/%Y}",
-            estilos["Normal"]
-        ),
-        Spacer(1, 15),
-        Paragraph(
-            f"Proveedores registrados: {len(proveedores)}",
-            estilos["Normal"]
-        ),
-        Spacer(1, 20)
-    ]
-
-    if proveedores.empty:
-
-        elementos.append(
-            Paragraph(
-                "No hay proveedores registrados.",
-                estilos["Normal"]
-            )
-        )
-
-    else:
-
-        datos = [[
-            "Empresa",
-            "Contacto",
-            "NIF / CIF",
-            "Categoría",
-            "Teléfono"
-        ]]
-
-        for _, fila in proveedores.iterrows():
-
-            datos.append([
-                Paragraph(
-                    escape(str(fila[columna] or "")),
-                    estilos["ProveedoresCelda"]
-                )
-                for columna in [
-                    "empresa", "contacto", "nif",
-                    "categoria", "telefono"
-                ]
-            ])
-
-        tabla = Table(
-            datos,
-            colWidths=[130, 110, 90, 110, 80],
-            repeatRows=1,
-            hAlign="LEFT"
-        )
-
-        tabla.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0),
-             HexColor("#10243A")),
-            ("TEXTCOLOR", (0, 0), (-1, 0),
-             colors.white),
-            ("FONTNAME", (0, 0), (-1, 0),
-             "Helvetica-Bold"),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("TOPPADDING", (0, 0), (-1, -1), 9),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1),
-             [colors.white, HexColor("#F4F7FB")]),
-            ("LINEBELOW", (0, 0), (-1, -1),
-             0.3, HexColor("#DCE3EB"))
-        ]))
-
-        elementos.append(tabla)
-
-    elementos.append(Spacer(1, 25))
-
-    elementos.append(
-        Paragraph(
-            "BOIX ERP | Documento de control interno",
-            estilos["Normal"]
-        )
-    )
-
-    documento.build(elementos)
-
-    buffer.seek(0)
-    return buffer.getvalue()
-
-def generar_pdf_incidencias():
-
-    from reportlab.platypus import (
-        SimpleDocTemplate, Paragraph, Table,
-        TableStyle, Spacer
-    )
-    from reportlab.lib.styles import (
-        getSampleStyleSheet, ParagraphStyle
-    )
-    from reportlab.lib import colors
-    from xml.sax.saxutils import escape
-
-    incidencias = obtener_incidencias()
-    buffer = BytesIO()
-
-    documento = SimpleDocTemplate(
-        buffer,
-        pagesize=A4,
-        rightMargin=35,
-        leftMargin=35,
-        topMargin=45,
-        bottomMargin=45
-    )
-
-    estilos = getSampleStyleSheet()
-
-    estilos.add(ParagraphStyle(
-        name="IncidenciasTitulo",
-        fontName="Helvetica-Bold",
-        fontSize=20,
-        textColor=HexColor("#10243A"),
-        spaceAfter=15
-    ))
-
-    estilos.add(ParagraphStyle(
-        name="IncidenciasCelda",
-        fontName="Helvetica",
-        fontSize=8,
-        leading=11,
-        wordWrap="CJK"
-    ))
-
-    abiertas = len(incidencias[
-        incidencias["estado"] == "Abierta"
-    ])
-
-    en_proceso = len(incidencias[
-        incidencias["estado"] == "En proceso"
-    ])
-
-    resueltas = len(incidencias[
-        incidencias["estado"] == "Resuelta"
-    ])
-
-    elementos = [
-        Paragraph(
-            "BOIX | INFORME DE INCIDENCIAS",
-            estilos["IncidenciasTitulo"]
-        ),
-        Paragraph(
-            f"Fecha: {date.today():%d/%m/%Y}",
-            estilos["Normal"]
-        ),
-        Spacer(1, 15),
-        Paragraph(
-            f"Total: {len(incidencias)} | "
-            f"Abiertas: {abiertas} | "
-            f"En proceso: {en_proceso} | "
-            f"Resueltas: {resueltas}",
-            estilos["Normal"]
-        ),
-        Spacer(1, 20)
-    ]
-
-    if incidencias.empty:
-
-        elementos.append(
-            Paragraph(
-                "No hay incidencias registradas.",
-                estilos["Normal"]
-            )
-        )
-
-    else:
-
-        columnas = [
-            "referencia",
-            "titulo",
-            "prioridad",
-            "estado",
-            "fecha_apertura"
-        ]
-
-        datos = [[
-            "Referencia",
-            "Incidencia",
-            "Prioridad",
-            "Estado",
-            "Apertura"
-        ]]
-
-        for _, fila in incidencias.iterrows():
-
-            datos.append([
-                Paragraph(
-                    escape(
-                        "" if pd.isna(fila[columna])
-                        else str(fila[columna])
-                    ),
-                    estilos["IncidenciasCelda"]
-                )
-                for columna in columnas
-            ])
-
-        tabla = Table(
-            datos,
-            colWidths=[100, 165, 70, 95, 90],
-            repeatRows=1,
-            hAlign="LEFT"
-        )
-
-        tabla.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0),
-             HexColor("#10243A")),
-            ("TEXTCOLOR", (0, 0), (-1, 0),
-             colors.white),
-            ("FONTNAME", (0, 0), (-1, 0),
-             "Helvetica-Bold"),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("TOPPADDING", (0, 0), (-1, -1), 9),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1),
-             [colors.white, HexColor("#F4F7FB")]),
-            ("LINEBELOW", (0, 0), (-1, -1),
-             0.3, HexColor("#DCE3EB"))
-        ]))
-
-        elementos.append(tabla)
-
-    elementos.append(Spacer(1, 25))
-
-    elementos.append(
-        Paragraph(
-            "BOIX ERP | Control de incidencias",
-            estilos["Normal"]
-        )
-    )
-
-    documento.build(elementos)
-
-    buffer.seek(0)
-    return buffer.getvalue()
-
-def generar_pdf_clientes():
-
-    from reportlab.platypus import (
-        SimpleDocTemplate, Paragraph, Table,
-        TableStyle, Spacer
-    )
-    from reportlab.lib.styles import (
-        getSampleStyleSheet, ParagraphStyle
-    )
-    from reportlab.lib import colors
-    from xml.sax.saxutils import escape
-
-    clientes = obtener_clientes()
-
-    buffer = BytesIO()
-
-    documento = SimpleDocTemplate(
-        buffer,
-        pagesize=A4,
-        rightMargin=35,
-        leftMargin=35,
-        topMargin=45,
-        bottomMargin=45
-    )
-
-    estilos = getSampleStyleSheet()
-
-    estilos.add(ParagraphStyle(
-        name="ClientesTitulo",
-        fontName="Helvetica-Bold",
-        fontSize=22,
-        textColor=HexColor("#10243A"),
-        spaceAfter=15
-    ))
-
-    estilos.add(ParagraphStyle(
-        name="ClientesCelda",
-        fontName="Helvetica",
-        fontSize=8,
-        leading=11,
-        wordWrap="CJK"
-    ))
-
-    elementos = [
-        Paragraph(
-            "BOIX | DIRECTORIO DE CLIENTES",
-            estilos["ClientesTitulo"]
-        ),
-        Paragraph(
-            f"Fecha de emisión: {date.today():%d/%m/%Y}",
-            estilos["Normal"]
-        ),
-        Spacer(1, 15),
-        Paragraph(
-            f"Total de clientes registrados: {len(clientes)}",
-            estilos["Normal"]
-        ),
-        Spacer(1, 20)
-    ]
-
-    if clientes.empty:
-
-        elementos.append(
-            Paragraph(
-                "No hay clientes registrados.",
-                estilos["Normal"]
-            )
-        )
-
-    else:
-
-        datos = [[
-            "Empresa",
-            "Contacto",
-            "NIF / CIF",
-            "Correo electrónico",
-            "Teléfono"
-        ]]
-
-        for _, fila in clientes.iterrows():
-
-            datos.append([
-                Paragraph(
-                    escape(str(fila[columna] or "")),
-                    estilos["ClientesCelda"]
-                )
-                for columna in [
-                    "empresa", "nombre", "nif",
-                    "email", "telefono"
-                ]
-            ])
-
-        tabla = Table(
-            datos,
-            colWidths=[115, 95, 75, 145, 90],
-            repeatRows=1,
-            hAlign="LEFT"
-        )
-
-        tabla.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0),
-             HexColor("#10243A")),
-            ("TEXTCOLOR", (0, 0), (-1, 0),
-             colors.white),
-            ("FONTNAME", (0, 0), (-1, 0),
-             "Helvetica-Bold"),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("TOPPADDING", (0, 0), (-1, -1), 9),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1),
-             [colors.white, HexColor("#F4F7FB")]),
-            ("LINEBELOW", (0, 0), (-1, -1),
-             0.3, HexColor("#DCE3EB"))
-        ]))
-
-        elementos.append(tabla)
-
-    elementos.append(Spacer(1, 25))
-
-    elementos.append(
-        Paragraph(
-            "BOIX ERP | Documento de control interno",
-            estilos["Normal"]
-        )
-    )
-
-    documento.build(elementos)
-
-    buffer.seek(0)
-    return buffer.getvalue()
-
-def generar_pdf_inventario():
-
-    from reportlab.platypus import (
-        SimpleDocTemplate, Paragraph, Table,
-        TableStyle, Spacer
-    )
-    from reportlab.lib.styles import (
-        getSampleStyleSheet, ParagraphStyle
-    )
-    from reportlab.lib import colors
-    from reportlab.lib.enums import TA_RIGHT
-    from xml.sax.saxutils import escape
-
-    inventario = obtener_inventario()
-
-    buffer = BytesIO()
-
-    documento = SimpleDocTemplate(
-        buffer,
-        pagesize=A4,
-        rightMargin=35,
-        leftMargin=35,
-        topMargin=45,
-        bottomMargin=45
-    )
-
-    estilos = getSampleStyleSheet()
-
-    estilos.add(ParagraphStyle(
-        name="InventarioTitulo",
-        fontName="Helvetica-Bold",
-        fontSize=22,
-        textColor=HexColor("#10243A"),
-        spaceAfter=15
-    ))
-
-    estilos.add(ParagraphStyle(
-        name="InventarioCelda",
-        fontName="Helvetica",
-        fontSize=8,
-        leading=11
-    ))
-
-    elementos = [
-        Paragraph(
-            "BOIX | INFORME DE INVENTARIO",
-            estilos["InventarioTitulo"]
-        ),
-        Paragraph(
-            f"Fecha de emisión: {date.today():%d/%m/%Y}",
-            estilos["Normal"]
-        ),
-        Spacer(1, 20)
-    ]
-
-    if inventario.empty:
-        elementos.append(
-            Paragraph(
-                "No hay productos registrados.",
-                estilos["Normal"]
-            )
-        )
-
-    else:
-        valor_total = (
-            inventario["stock_actual"] *
-            inventario["precio_unitario"]
-        ).sum()
-
-        elementos.append(
-            Paragraph(
-                f"Referencias registradas: {len(inventario)}",
-                estilos["Normal"]
-            )
-        )
-
-        elementos.append(
-            Paragraph(
-                f"Valor total del inventario: "
-                f"{valor_total:,.2f} EUR",
-                estilos["Normal"]
-            )
-        )
-
-        elementos.append(Spacer(1, 20))
-
-        datos = [[
-            "Referencia",
-            "Producto",
-            "Stock",
-            "Mínimo",
-            "Valor"
-        ]]
-
-        for _, fila in inventario.iterrows():
-
-            valor = (
-                float(fila["stock_actual"]) *
-                float(fila["precio_unitario"])
-            )
-
-            datos.append([
-                Paragraph(
-                    escape(str(fila["referencia"])),
-                    estilos["InventarioCelda"]
-                ),
-                Paragraph(
-                    escape(str(fila["producto"])),
-                    estilos["InventarioCelda"]
-                ),
-                f"{float(fila['stock_actual']):g}",
-                f"{float(fila['stock_minimo']):g}",
-                f"{valor:,.2f} EUR"
-            ])
-
-        tabla = Table(
-            datos,
-            colWidths=[95, 180, 65, 65, 115],
-            repeatRows=1,
-            hAlign="LEFT"
-        )
-
-        tabla.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0),
-             HexColor("#10243A")),
-            ("TEXTCOLOR", (0, 0), (-1, 0),
-             colors.white),
-            ("FONTNAME", (0, 0), (-1, 0),
-             "Helvetica-Bold"),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("FONTSIZE", (0, 0), (-1, -1), 8),
-            ("TOPPADDING", (0, 0), (-1, -1), 9),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1),
-             [colors.white, HexColor("#F4F7FB")]),
-            ("LINEBELOW", (0, 0), (-1, -1),
-             0.3, HexColor("#DCE3EB"))
-        ]))
-
-        elementos.append(tabla)
-
-    elementos.append(Spacer(1, 25))
-
-    elementos.append(
-        Paragraph(
-            "BOIX ERP | Documento de control interno",
-            estilos["Normal"]
-        )
-    )
-
-    documento.build(elementos)
-
-    buffer.seek(0)
-    return buffer.getvalue()
-
-def generar_pdf_pedido(id_pedido):
-
-    from reportlab.platypus import (
-        SimpleDocTemplate, Paragraph, Table,
-        TableStyle, Spacer, KeepTogether
-    )
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib import colors
-    from reportlab.lib.enums import TA_RIGHT
-    from xml.sax.saxutils import escape
-
-    cabecera, lineas = obtener_pedido_por_id(id_pedido)
-
-    if cabecera.empty:
-        raise ValueError("No se ha encontrado el pedido.")
-
-    pedido = cabecera.iloc[0]
-
-    buffer = BytesIO()
-    documento = SimpleDocTemplate(
-        buffer,
-        pagesize=A4,
-        rightMargin=40,
-        leftMargin=40,
-        topMargin=45,
-        bottomMargin=45
-    )
-
-    estilos = getSampleStyleSheet()
-
-    estilos.add(ParagraphStyle(
-        name="BoixTitulo",
-        fontName="Helvetica-Bold",
-        fontSize=25,
-        textColor=HexColor("#10243A"),
-        spaceAfter=15
-    ))
-
-    estilos.add(ParagraphStyle(
-        name="BoixNormal",
-        fontName="Helvetica",
-        fontSize=10,
-        leading=15
-    ))
-
-    estilos.add(ParagraphStyle(
-        name="BoixDerecha",
-        fontName="Helvetica-Bold",
-        fontSize=12,
-        alignment=TA_RIGHT,
-        textColor=HexColor("#10243A")
-    ))
-
-    elementos = []
-
-    elementos.append(
-        Paragraph("BOIX | ORDEN DE COMPRA", estilos["BoixTitulo"])
-    )
-
-    elementos.append(
-        Paragraph(
-            f"<b>Referencia:</b> {escape(str(pedido['referencia']))}",
-            estilos["BoixNormal"]
-        )
-    )
-
-    elementos.append(
-        Paragraph(
-            f"<b>Proveedor:</b> {escape(str(pedido['proveedor']))}",
-            estilos["BoixNormal"]
-        )
-    )
-
-    elementos.append(
-        Paragraph(
-            f"<b>Fecha:</b> {escape(str(pedido['fecha_pedido']))}",
-            estilos["BoixNormal"]
-        )
-    )
-
-    elementos.append(
-        Paragraph(
-            f"<b>Estado:</b> {escape(str(pedido['estado']))}",
-            estilos["BoixNormal"]
-        )
-    )
-
-    elementos.append(Spacer(1, 25))
-
-    datos = [[
-        "Producto", "Cantidad", "Precio unit.", "Importe"
-    ]]
-
-    total = 0
-
-    for _, linea in lineas.iterrows():
-
-        importe = (
-            float(linea["cantidad"]) *
-            float(linea["precio_unitario"])
-        )
-
-        total += importe
-
-        datos.append([
-            Paragraph(
-                escape(str(linea["producto"])),
-                estilos["BoixNormal"]
-            ),
-            f"{float(linea['cantidad']):g}",
-            f"{float(linea['precio_unitario']):,.2f} EUR",
-            f"{importe:,.2f} EUR"
-        ])
-
-    tabla = Table(
-        datos,
-        colWidths=[225, 65, 100, 100],
-        repeatRows=1,
-        hAlign="LEFT"
-    )
-
-    tabla.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), HexColor("#10243A")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
-        ("TOPPADDING", (0, 0), (-1, -1), 10),
-        ("LINEBELOW", (0, 1), (-1, -1), 0.4,
-         HexColor("#DCE3EB")),
-    ]))
-
-    elementos.append(tabla)
-    elementos.append(Spacer(1, 25))
-
-    elementos.append(
-        Paragraph(
-            f"IMPORTE TOTAL: {total:,.2f} EUR",
-            estilos["BoixDerecha"]
-        )
-    )
-
-    elementos.append(Spacer(1, 30))
-
-    elementos.append(
-        Paragraph(
-            "Documento de control interno generado por BOIX ERP. "
-            "Los importes corresponden al pedido registrado.",
-            estilos["BoixNormal"]
-        )
-    )
-
-    documento.build(elementos)
-
-    buffer.seek(0)
-    return buffer.getvalue()
-
-def generar_pdf_factura(factura):
-
-    buffer = BytesIO()
-
-    pdf = canvas.Canvas(buffer, pagesize=A4)
-    ancho, alto = A4
-
-    pdf.setTitle(str(factura["referencia"]))
-
-    # CABECERA CORPORATIVA
-
-    pdf.setFillColor(HexColor("#10243A"))
-    pdf.rect(0, alto - 140, ancho, 140, fill=1, stroke=0)
-
-    pdf.setFillColor(HexColor("#FFFFFF"))
-
-    pdf.setFont("Helvetica-Bold", 32)
-    pdf.drawString(45, alto - 55, "BOIX")
-
-    pdf.setFont("Helvetica", 10)
-    pdf.drawString(45, alto - 75, "GESTIÓN EMPRESARIAL")
-
-    pdf.setFont("Helvetica-Bold", 13)
-    pdf.drawRightString(
-        ancho - 45, alto - 55,
-        str(factura["referencia"])
-    )
-
-    pdf.setFont("Helvetica", 10)
-    pdf.drawRightString(
-        ancho - 45, alto - 75,
-        "REGISTRO DE FACTURA RECIBIDA"
-    )
-
-    # DATOS GENERALES
-
-    pdf.setFillColor(HexColor("#10243A"))
-    pdf.setFont("Helvetica-Bold", 16)
-    pdf.drawString(45, alto - 180, "Datos de facturación")
-
-    datos = [
-        ("Proveedor", factura["proveedor"]),
-        ("Número de factura", factura["numero_proveedor"]),
-        ("Pedido asociado", factura["pedido"]),
-        ("Fecha de emisión", factura["fecha_emision"]),
-        ("Fecha de vencimiento", factura["fecha_vencimiento"]),
-        ("Estado", factura["estado"]),
-        ("Fecha de pago", factura["fecha_pago"] or "Sin registrar")
-    ]
-
-    y = alto - 215
-
-    for etiqueta, valor in datos:
-
-        pdf.setFont("Helvetica-Bold", 10)
-        pdf.drawString(45, y, etiqueta)
-
-        pdf.setFont("Helvetica", 11)
-        pdf.drawRightString(
-            ancho - 45, y, str(valor)
-        )
-
-        pdf.setStrokeColor(HexColor("#DCE3EB"))
-        pdf.line(45, y - 12, ancho - 45, y - 12)
-
-        y -= 35
-
-    # RESUMEN ECONÓMICO
-
-    y -= 20
-
-    pdf.setFont("Helvetica-Bold", 16)
-    pdf.drawString(45, y, "Resumen económico")
-
-    y -= 40
-
-    importes = [
-        ("Base imponible", factura["base_imponible"]),
-        (f"IVA ({factura['iva']:g} %)", factura["cuota_iva"])
-    ]
-
-    for etiqueta, importe in importes:
-
-        pdf.setFont("Helvetica", 12)
-        pdf.drawString(45, y, etiqueta)
-
-        pdf.drawRightString(
-            ancho - 45, y, f"{importe:,.2f} EUR"
-        )
-
-        y -= 35
-
-    # IMPORTE TOTAL
-    y -= 20
-    pdf.setFillColor(HexColor("#10243A"))
-    pdf.roundRect(
-        45, y - 20, ancho - 90, 55,
-        8, fill=1, stroke=0
-    )
-
-    pdf.setFillColor(HexColor("#FFFFFF"))
-    pdf.setFont("Helvetica-Bold", 14)
-
-    pdf.drawString(60, y, "IMPORTE TOTAL")
-
-    pdf.drawRightString(
-        ancho - 60, y,
-        f"{factura['importe_total']:,.2f} EUR"
-    )
-
-    # PIE DE PÁGINA
-
-    pdf.setFillColor(HexColor("#7B8794"))
-    pdf.setFont("Helvetica", 9)
-
-    pdf.drawCentredString(
-        ancho / 2, 55,
-        "BOIX ERP | Sistema de gestión empresarial"
-    )
-
-    pdf.setFont("Helvetica", 8)
-
-    pdf.drawCentredString(
-        ancho / 2, 40,
-        "Documento de control interno. No sustituye a la factura original."
-    )
-
-    pdf.showPage()
-    pdf.save()
-
-    buffer.seek(0)
-
-    return buffer.getvalue()
-def actualizar_estado_factura(id_factura, nuevo_estado):
-
-    if nuevo_estado not in ["Pendiente", "Pagada"]:
-        raise ValueError("Estado no válido.")
-
-    conexion = conectar()
-
-    try:
-        with conexion:
-
-            fecha_pago = (
-                str(date.today())
-                if nuevo_estado == "Pagada"
-                else None
-            )
-
-            conexion.execute("""
-                UPDATE facturas
-                SET estado = ?, fecha_pago = ?
-                WHERE id = ?
-            """, (
-                nuevo_estado,
-                fecha_pago,
-                id_factura
-            ))
-
-    finally:
-        conexion.close()
-
-def obtener_importe_total_pedidos():
-    conexion = conectar()
-    total = conexion.execute("""
-        SELECT COALESCE(
-            SUM(cantidad * precio_unitario), 0
-        )
-        FROM lineas_pedido
-    """).fetchone()[0]
-    conexion.close()
-    return total
-# ----------------------------------
-# MENÚ LATERAL
-# ----------------------------------
-
-
-# ----------------------------------
-# IDENTIDAD VISUAL Y NAVEGACIÓN
-# ----------------------------------
 
 RUTA_LOGO = Path(__file__).resolve().parent / "logo_boix.png"
 
@@ -2508,6 +247,7 @@ font-weight:600;
         unsafe_allow_html=True
     )
 
+    st.caption("Modo demostración · Solo lectura")
     st.divider()
 
     st.markdown(
@@ -2577,7 +317,7 @@ font-weight:600;
                 color:#7B8794;
                 font-size:10px;
                 margin-top:0;">
-                SISTEMA DE GESTIÓN · V1.0
+                SISTEMA DE GESTIÓN · V2.0
             </p>
         </div>
         """,
@@ -2830,9 +570,8 @@ if seccion == "Dashboard":
     if not actividad.empty:
 
         actividad["Importe"] = actividad["Importe"].map(
-            lambda x: f"{x:,.2f} €"
+            lambda x: "" if pd.isna(x) else f"{x:,.2f} €"
         )
-
         actividad["Estado"] = actividad["Estado"].fillna(
             "Sin estado"
         )
@@ -2948,7 +687,7 @@ elif seccion == "Clientes":
             telefono = st.text_input("Teléfono")
 
             guardar = st.form_submit_button(
-                "Guardar cliente",
+                "Guardar cliente", disabled=True,
                 use_container_width=True
             )
 
@@ -3027,7 +766,7 @@ elif seccion == "Clientes":
                 )
 
                 actualizar = st.form_submit_button(
-                    "Guardar cambios",
+                    "Guardar cambios", disabled=True,
                     use_container_width=True
                 )
 
@@ -3062,7 +801,7 @@ elif seccion == "Clientes":
             if st.button(
                 "Eliminar cliente",
                 type="secondary",
-                disabled=not confirmar
+                disabled=True
             ):
                 eliminar_cliente(id_seleccionado)
                 st.success("Cliente eliminado.")
@@ -3147,7 +886,7 @@ elif seccion == "Proveedores":
             )
 
             guardar = st.form_submit_button(
-                "Guardar proveedor",
+                "Guardar proveedor", disabled=True,
                 use_container_width=True
             )
 
@@ -3246,7 +985,7 @@ elif seccion == "Proveedores":
                 )
 
                 actualizar = st.form_submit_button(
-                    "Guardar cambios",
+                    "Guardar cambios", disabled=True,
                     use_container_width=True
                 )
 
@@ -3279,7 +1018,7 @@ elif seccion == "Proveedores":
             if st.button(
                 "Eliminar proveedor",
                 type="secondary",
-                disabled=not confirmar
+                disabled=True
             ):
                 eliminar_proveedor(int(id_seleccionado))
                 st.success("Proveedor eliminado correctamente.")
@@ -3358,7 +1097,7 @@ elif seccion == "Pedidos":
             )
 
        
-            if st.button("Actualizar estado", use_container_width=True):
+            if st.button("Actualizar estado", disabled=True, use_container_width=True):
                 try:
                     actualizar_estado_pedido(
                         id_pedido_seleccionado,
@@ -3474,7 +1213,7 @@ elif seccion == "Pedidos":
                 importe_estimado = cantidad * precio_unitario
                 st.caption(f"Importe calculado: {importe_estimado:,.2f} €")
 
-                crear = st.form_submit_button("Guardar pedido", use_container_width=True)
+                crear = st.form_submit_button("Guardar pedido", disabled=True, use_container_width=True)
 
                 if crear:
                     if not producto.strip():
@@ -3597,7 +1336,7 @@ elif seccion == "Pedidos":
                     )
 
                     guardar_cambios = st.form_submit_button(
-                        "Guardar cambios",
+                        "Guardar cambios", disabled=True,
                         use_container_width=True
                     )
 
@@ -3660,7 +1399,7 @@ section[data-testid="stSidebar"] div.stButton button {
                 """, unsafe_allow_html=True)
 
                 if st.button(
-                    "Eliminar pedido",
+                    "Eliminar pedido", disabled=True,
                     type="primary",
                     use_container_width=True,
                     key="boton_eliminar_pedido"
@@ -3906,7 +1645,7 @@ elif seccion == "Inventario":
                 )
 
             guardar = st.form_submit_button(
-                "Registrar producto",
+                "Registrar producto", disabled=True,
                 use_container_width=True
             )
 
@@ -4060,7 +1799,7 @@ elif seccion == "Inventario":
                     )
 
                 guardar_cambios = st.form_submit_button(
-                    "Guardar cambios",
+                    "Guardar cambios", disabled=True,
                     use_container_width=True
                 )
 
@@ -4109,7 +1848,7 @@ elif seccion == "Inventario":
           
             if st.button(
                 "Eliminar producto",
-                disabled=not confirmar,
+                disabled=True,
                 use_container_width=True,
                 key=f"eliminar_producto_{id_producto}"
             ):
@@ -4239,7 +1978,7 @@ elif seccion == "Inventario":
                 "Confirmar movimiento",
                 type="primary",
                 use_container_width=True,
-                disabled=stock_previsto < 0
+                disabled=True
             ):
 
                 try:
@@ -4595,7 +2334,7 @@ elif seccion == "Facturación":
             col3.metric("Total factura", f"{total_factura:,.2f} €")
 
             if st.button(
-                "Registrar factura",
+                "Registrar factura", disabled=True,
                 type="primary",
                 use_container_width=True
             ):
@@ -4673,13 +2412,12 @@ elif seccion == "Facturación":
 
             st.write(
                 f"**Fecha de pago:** "
-                f"{factura['fecha_pago'] or 'Sin registrar'}"
-            )
+f"{'Pendiente de pago' if pd.isna(factura['fecha_pago']) or not factura['fecha_pago'] else factura['fecha_pago']}"            )
 
             if factura["estado"] != "Pagada":
 
                 if st.button(
-                    "Marcar como pagada",
+                    "Marcar como pagada", disabled=True,
                     type="primary",
                     use_container_width=True
                 ):
@@ -4698,7 +2436,7 @@ elif seccion == "Facturación":
 
                 if st.button(
                     "Marcar como pendiente",
-                    disabled=not confirmar,
+                    disabled=True,
                     use_container_width=True
                 ):
 
@@ -4806,7 +2544,7 @@ elif seccion == "Incidencias":
             )
 
             guardar = st.form_submit_button(
-                "Registrar incidencia",
+                "Registrar incidencia", disabled=True,
                 use_container_width=True
             )
 
@@ -4897,7 +2635,7 @@ elif seccion == "Incidencias":
                 )
 
                 guardar_cambios = st.form_submit_button(
-                    "Guardar seguimiento",
+                    "Guardar seguimiento", disabled=True,
                     use_container_width=True
                 )
 
@@ -5015,7 +2753,7 @@ elif seccion == "Incidencias":
                     )
 
                     guardar_edicion = st.form_submit_button(
-                        "Guardar cambios",
+                        "Guardar cambios", disabled=True,
                         use_container_width=True
                     )
 
