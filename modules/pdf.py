@@ -1,5 +1,9 @@
 from datetime import date
 from io import BytesIO
+from functools import partial
+
+from modules.idiomas import TRADUCCIONES
+from xml.sax.saxutils import escape
 
 import pandas as pd
 from reportlab.lib.colors import HexColor
@@ -18,7 +22,12 @@ from modules.pedidos import (
 from modules.proveedores import obtener_proveedores
 
 
-def generar_pdf_dashboard():
+def traducir_pdf(texto, *, en_ingles):
+    return TRADUCCIONES.get(texto, texto) if en_ingles else texto
+
+
+def generar_pdf_dashboard(*, en_ingles=False):
+    t = partial(traducir_pdf, en_ingles=en_ingles)
 
     from reportlab.platypus import (
         SimpleDocTemplate, Paragraph, Table,
@@ -69,27 +78,27 @@ def generar_pdf_dashboard():
 
     elementos = [
         Paragraph(
-            "BOIX | INFORME DE ACTIVIDAD",
+            t('BOIX | INFORME DE ACTIVIDAD'),
             estilos["DashboardTitulo"]
         ),
         Paragraph(
-            f"Fecha de emisión: {date.today():%d/%m/%Y}",
+            (f'Issue date: {date.today():%d/%m/%Y}' if en_ingles else f'Fecha de emisión: {date.today():%d/%m/%Y}'),
             estilos["Normal"]
         ),
         Spacer(1, 25),
         Paragraph(
-            "1. Indicadores generales",
+            t('1. Indicadores generales'),
             estilos["Heading2"]
         ),
         Spacer(1, 12)
     ]
 
     indicadores = [
-        ["Indicador", "Resultado"],
-        ["Clientes registrados", str(len(clientes))],
-        ["Proveedores registrados", str(len(proveedores))],
-        ["Pedidos registrados", str(total_pedidos)],
-        ["Volumen de pedidos", f"{importe_total:,.2f} EUR"]
+        [t('Indicador'), t('Resultado')],
+        [t('Clientes registrados'), str(len(clientes))],
+        [t('Proveedores registrados'), str(len(proveedores))],
+        [t('Pedidos registrados'), str(total_pedidos)],
+        [t('Volumen de pedidos'), f"{importe_total:,.2f} EUR"]
     ]
 
     def crear_tabla(datos):
@@ -123,18 +132,18 @@ def generar_pdf_dashboard():
 
     elementos.append(
         Paragraph(
-            "2. Seguimiento de pedidos",
+            t('2. Seguimiento de pedidos'),
             estilos["Heading2"]
         )
     )
 
     elementos.append(Spacer(1, 12))
 
-    seguimiento = [["Estado", "Número de pedidos"]]
+    seguimiento = [[t('Estado'), t('Número de pedidos')]]
 
     for estado in estados:
         seguimiento.append([
-            estado,
+            t(estado),
             str(int(conteo.get(estado, 0)))
         ])
 
@@ -143,7 +152,7 @@ def generar_pdf_dashboard():
 
     elementos.append(
         Paragraph(
-            "3. Resumen ejecutivo",
+            t('3. Resumen ejecutivo'),
             estilos["Heading2"]
         )
     )
@@ -152,11 +161,7 @@ def generar_pdf_dashboard():
 
     elementos.append(
         Paragraph(
-            f"BOIX registra actualmente {total_pedidos} "
-            f"pedidos, con un volumen económico acumulado "
-            f"de {importe_total:,.2f} EUR. "
-            f"El sistema cuenta con {len(proveedores)} "
-            f"proveedores y {len(clientes)} clientes registrados.",
+            (f'BOIX currently has {total_pedidos} purchase orders with a total value of {importe_total:,.2f} EUR. There are {len(proveedores)} suppliers and {len(clientes)} registered customers.' if en_ingles else f'BOIX registra actualmente {total_pedidos} pedidos, con un volumen económico acumulado de {importe_total:,.2f} EUR. El sistema cuenta con {len(proveedores)} proveedores y {len(clientes)} clientes registrados.'),
             estilos["Normal"]
         )
     )
@@ -165,7 +170,7 @@ def generar_pdf_dashboard():
 
     elementos.append(
         Paragraph(
-            "BOIX ERP | Informe interno de gestión empresarial",
+            t('BOIX ERP | Informe interno de gestión empresarial'),
             estilos["Normal"]
         )
     )
@@ -176,7 +181,8 @@ def generar_pdf_dashboard():
     return buffer.getvalue()
 
 
-def generar_pdf_proveedores():
+def generar_pdf_proveedores(*, en_ingles=False):
+    t = partial(traducir_pdf, en_ingles=en_ingles)
 
     from reportlab.platypus import (
         SimpleDocTemplate, Paragraph, Table,
@@ -220,16 +226,16 @@ def generar_pdf_proveedores():
 
     elementos = [
         Paragraph(
-            "BOIX | DIRECTORIO DE PROVEEDORES",
+            t('BOIX | DIRECTORIO DE PROVEEDORES'),
             estilos["ProveedoresTitulo"]
         ),
         Paragraph(
-            f"Fecha de emisión: {date.today():%d/%m/%Y}",
+            (f'Issue date: {date.today():%d/%m/%Y}' if en_ingles else f'Fecha de emisión: {date.today():%d/%m/%Y}'),
             estilos["Normal"]
         ),
         Spacer(1, 15),
         Paragraph(
-            f"Proveedores registrados: {len(proveedores)}",
+            f"{t('Proveedores registrados: ')}{len(proveedores)}",
             estilos["Normal"]
         ),
         Spacer(1, 20)
@@ -239,7 +245,7 @@ def generar_pdf_proveedores():
 
         elementos.append(
             Paragraph(
-                "No hay proveedores registrados.",
+                t('No hay proveedores registrados.'),
                 estilos["Normal"]
             )
         )
@@ -247,11 +253,11 @@ def generar_pdf_proveedores():
     else:
 
         datos = [[
-            "Empresa",
-            "Contacto",
-            "NIF / CIF",
-            "Categoría",
-            "Teléfono"
+            t('Empresa'),
+            t('Contacto'),
+            t('NIF / CIF'),
+            t('Categoría'),
+            t('Teléfono')
         ]]
 
         for _, fila in proveedores.iterrows():
@@ -296,7 +302,7 @@ def generar_pdf_proveedores():
 
     elementos.append(
         Paragraph(
-            "BOIX ERP | Documento de control interno",
+            t('BOIX ERP | Documento de control interno'),
             estilos["Normal"]
         )
     )
@@ -307,7 +313,8 @@ def generar_pdf_proveedores():
     return buffer.getvalue()
 
 
-def generar_pdf_incidencias():
+def generar_pdf_incidencias(*, en_ingles=False):
+    t = partial(traducir_pdf, en_ingles=en_ingles)
 
     from reportlab.platypus import (
         SimpleDocTemplate, Paragraph, Table,
@@ -363,19 +370,16 @@ def generar_pdf_incidencias():
 
     elementos = [
         Paragraph(
-            "BOIX | INFORME DE INCIDENCIAS",
+            t('BOIX | INFORME DE INCIDENCIAS'),
             estilos["IncidenciasTitulo"]
         ),
         Paragraph(
-            f"Fecha: {date.today():%d/%m/%Y}",
+            (f'Date: {date.today():%d/%m/%Y}' if en_ingles else f'Fecha: {date.today():%d/%m/%Y}'),
             estilos["Normal"]
         ),
         Spacer(1, 15),
         Paragraph(
-            f"Total: {len(incidencias)} | "
-            f"Abiertas: {abiertas} | "
-            f"En proceso: {en_proceso} | "
-            f"Resueltas: {resueltas}",
+            (f'Total: {len(incidencias)} | Open: {abiertas} | In progress: {en_proceso} | Resolved: {resueltas}' if en_ingles else f'Total: {len(incidencias)} | Abiertas: {abiertas} | En proceso: {en_proceso} | Resueltas: {resueltas}'),
             estilos["Normal"]
         ),
         Spacer(1, 20)
@@ -385,7 +389,7 @@ def generar_pdf_incidencias():
 
         elementos.append(
             Paragraph(
-                "No hay incidencias registradas.",
+                t('No hay incidencias registradas.'),
                 estilos["Normal"]
             )
         )
@@ -401,11 +405,11 @@ def generar_pdf_incidencias():
         ]
 
         datos = [[
-            "Referencia",
-            "Incidencia",
-            "Prioridad",
-            "Estado",
-            "Apertura"
+            t('Referencia'),
+            t('Incidencia'),
+            t('Prioridad'),
+            t('Estado'),
+            t('Apertura')
         ]]
 
         for _, fila in incidencias.iterrows():
@@ -450,7 +454,7 @@ def generar_pdf_incidencias():
 
     elementos.append(
         Paragraph(
-            "BOIX ERP | Control de incidencias",
+            t('BOIX ERP | Control de incidencias'),
             estilos["Normal"]
         )
     )
@@ -461,7 +465,8 @@ def generar_pdf_incidencias():
     return buffer.getvalue()
 
 
-def generar_pdf_clientes():
+def generar_pdf_clientes(*, en_ingles=False):
+    t = partial(traducir_pdf, en_ingles=en_ingles)
 
     from reportlab.platypus import (
         SimpleDocTemplate, Paragraph, Table,
@@ -506,16 +511,16 @@ def generar_pdf_clientes():
 
     elementos = [
         Paragraph(
-            "BOIX | DIRECTORIO DE CLIENTES",
+            t('BOIX | DIRECTORIO DE CLIENTES'),
             estilos["ClientesTitulo"]
         ),
         Paragraph(
-            f"Fecha de emisión: {date.today():%d/%m/%Y}",
+            (f'Issue date: {date.today():%d/%m/%Y}' if en_ingles else f'Fecha de emisión: {date.today():%d/%m/%Y}'),
             estilos["Normal"]
         ),
         Spacer(1, 15),
         Paragraph(
-            f"Total de clientes registrados: {len(clientes)}",
+            (f'Total registered customers: {len(clientes)}' if en_ingles else f'Total de clientes registrados: {len(clientes)}'),
             estilos["Normal"]
         ),
         Spacer(1, 20)
@@ -525,7 +530,7 @@ def generar_pdf_clientes():
 
         elementos.append(
             Paragraph(
-                "No hay clientes registrados.",
+                t('No hay clientes registrados.'),
                 estilos["Normal"]
             )
         )
@@ -533,11 +538,11 @@ def generar_pdf_clientes():
     else:
 
         datos = [[
-            "Empresa",
-            "Contacto",
-            "NIF / CIF",
-            "Correo electrónico",
-            "Teléfono"
+            t('Empresa'),
+            t('Contacto'),
+            t('NIF / CIF'),
+            t('Correo electrónico'),
+            t('Teléfono')
         ]]
 
         for _, fila in clientes.iterrows():
@@ -582,7 +587,7 @@ def generar_pdf_clientes():
 
     elementos.append(
         Paragraph(
-            "BOIX ERP | Documento de control interno",
+            t('BOIX ERP | Documento de control interno'),
             estilos["Normal"]
         )
     )
@@ -593,7 +598,8 @@ def generar_pdf_clientes():
     return buffer.getvalue()
 
 
-def generar_pdf_inventario():
+def generar_pdf_inventario(*, en_ingles=False):
+    t = partial(traducir_pdf, en_ingles=en_ingles)
 
     from reportlab.platypus import (
         SimpleDocTemplate, Paragraph, Table,
@@ -638,11 +644,11 @@ def generar_pdf_inventario():
 
     elementos = [
         Paragraph(
-            "BOIX | INFORME DE INVENTARIO",
+            t('BOIX | INFORME DE INVENTARIO'),
             estilos["InventarioTitulo"]
         ),
         Paragraph(
-            f"Fecha de emisión: {date.today():%d/%m/%Y}",
+            (f'Issue date: {date.today():%d/%m/%Y}' if en_ingles else f'Fecha de emisión: {date.today():%d/%m/%Y}'),
             estilos["Normal"]
         ),
         Spacer(1, 20)
@@ -651,7 +657,7 @@ def generar_pdf_inventario():
     if inventario.empty:
         elementos.append(
             Paragraph(
-                "No hay productos registrados.",
+                t('No hay productos registrados.'),
                 estilos["Normal"]
             )
         )
@@ -664,15 +670,14 @@ def generar_pdf_inventario():
 
         elementos.append(
             Paragraph(
-                f"Referencias registradas: {len(inventario)}",
+                (f'Registered items: {len(inventario)}' if en_ingles else f'Referencias registradas: {len(inventario)}'),
                 estilos["Normal"]
             )
         )
 
         elementos.append(
             Paragraph(
-                f"Valor total del inventario: "
-                f"{valor_total:,.2f} EUR",
+                (f'Total inventory value: {valor_total:,.2f} EUR' if en_ingles else f'Valor total del inventario: {valor_total:,.2f} EUR'),
                 estilos["Normal"]
             )
         )
@@ -680,11 +685,11 @@ def generar_pdf_inventario():
         elementos.append(Spacer(1, 20))
 
         datos = [[
-            "Referencia",
-            "Producto",
+            t('Referencia'),
+            t('Producto'),
             "Stock",
-            "Mínimo",
-            "Valor"
+            t('Mínimo'),
+            t('Valor')
         ]]
 
         for _, fila in inventario.iterrows():
@@ -738,7 +743,7 @@ def generar_pdf_inventario():
 
     elementos.append(
         Paragraph(
-            "BOIX ERP | Documento de control interno",
+            t('BOIX ERP | Documento de control interno'),
             estilos["Normal"]
         )
     )
@@ -749,7 +754,8 @@ def generar_pdf_inventario():
     return buffer.getvalue()
 
 
-def generar_pdf_pedido(id_pedido):
+def generar_pdf_pedido(id_pedido, *, en_ingles=False):
+    t = partial(traducir_pdf, en_ingles=en_ingles)
 
     from reportlab.platypus import (
         SimpleDocTemplate, Paragraph, Table,
@@ -763,7 +769,7 @@ def generar_pdf_pedido(id_pedido):
     cabecera, lineas = obtener_pedido_por_id(id_pedido)
 
     if cabecera.empty:
-        raise ValueError("No se ha encontrado el pedido.")
+        raise ValueError(t('No se ha encontrado el pedido.'))
 
     pedido = cabecera.iloc[0]
 
@@ -805,33 +811,33 @@ def generar_pdf_pedido(id_pedido):
     elementos = []
 
     elementos.append(
-        Paragraph("BOIX | ORDEN DE COMPRA", estilos["BoixTitulo"])
+        Paragraph(t('BOIX | ORDEN DE COMPRA'), estilos["BoixTitulo"])
     )
 
     elementos.append(
         Paragraph(
-            f"<b>Referencia:</b> {escape(str(pedido['referencia']))}",
+            (f"<b>Reference:</b> {escape(str(pedido['referencia']))}" if en_ingles else f"<b>Referencia:</b> {escape(str(pedido['referencia']))}"),
             estilos["BoixNormal"]
         )
     )
 
     elementos.append(
         Paragraph(
-            f"<b>Proveedor:</b> {escape(str(pedido['proveedor']))}",
+            (f"<b>Supplier:</b> {escape(str(pedido['proveedor']))}" if en_ingles else f"<b>Proveedor:</b> {escape(str(pedido['proveedor']))}"),
             estilos["BoixNormal"]
         )
     )
 
     elementos.append(
         Paragraph(
-            f"<b>Fecha:</b> {escape(str(pedido['fecha_pedido']))}",
+            (f"<b>Date:</b> {escape(str(pedido['fecha_pedido']))}" if en_ingles else f"<b>Fecha:</b> {escape(str(pedido['fecha_pedido']))}"),
             estilos["BoixNormal"]
         )
     )
 
     elementos.append(
         Paragraph(
-            f"<b>Estado:</b> {escape(str(pedido['estado']))}",
+            (f"<b>Status:</b> {escape(str(t(pedido['estado'])))}" if en_ingles else f"<b>Estado:</b> {escape(str(pedido['estado']))}"),
             estilos["BoixNormal"]
         )
     )
@@ -839,7 +845,7 @@ def generar_pdf_pedido(id_pedido):
     elementos.append(Spacer(1, 25))
 
     datos = [[
-        "Producto", "Cantidad", "Precio unit.", "Importe"
+        t('Producto'), t('Cantidad'), t('Precio unit.'), t('Importe')
     ]]
 
     total = 0
@@ -886,7 +892,7 @@ def generar_pdf_pedido(id_pedido):
 
     elementos.append(
         Paragraph(
-            f"IMPORTE TOTAL: {total:,.2f} EUR",
+            (f'TOTAL AMOUNT: {total:,.2f} EUR' if en_ingles else f'IMPORTE TOTAL: {total:,.2f} EUR'),
             estilos["BoixDerecha"]
         )
     )
@@ -895,8 +901,7 @@ def generar_pdf_pedido(id_pedido):
 
     elementos.append(
         Paragraph(
-            "Documento de control interno generado por BOIX ERP. "
-            "Los importes corresponden al pedido registrado.",
+            t('Documento de control interno generado por BOIX ERP. Los importes corresponden al pedido registrado.'),
             estilos["BoixNormal"]
         )
     )
@@ -907,7 +912,8 @@ def generar_pdf_pedido(id_pedido):
     return buffer.getvalue()
 
 
-def generar_pdf_factura(factura):
+def generar_pdf_factura(factura, *, en_ingles=False):
+    t = partial(traducir_pdf, en_ingles=en_ingles)
 
     buffer = BytesIO()
 
@@ -927,7 +933,7 @@ def generar_pdf_factura(factura):
     pdf.drawString(45, alto - 55, "BOIX")
 
     pdf.setFont("Helvetica", 10)
-    pdf.drawString(45, alto - 75, "GESTIÓN EMPRESARIAL")
+    pdf.drawString(45, alto - 75, t('GESTIÓN EMPRESARIAL'))
 
     pdf.setFont("Helvetica-Bold", 13)
     pdf.drawRightString(
@@ -938,23 +944,23 @@ def generar_pdf_factura(factura):
     pdf.setFont("Helvetica", 10)
     pdf.drawRightString(
         ancho - 45, alto - 75,
-        "REGISTRO DE FACTURA RECIBIDA"
+        t('REGISTRO DE FACTURA RECIBIDA')
     )
 
     # DATOS GENERALES
 
     pdf.setFillColor(HexColor("#10243A"))
     pdf.setFont("Helvetica-Bold", 16)
-    pdf.drawString(45, alto - 180, "Datos de facturación")
+    pdf.drawString(45, alto - 180, t('Datos de facturación'))
 
     datos = [
-        ("Proveedor", factura["proveedor"]),
-        ("Número de factura", factura["numero_proveedor"]),
-        ("Pedido asociado", factura["pedido"]),
-        ("Fecha de emisión", factura["fecha_emision"]),
-        ("Fecha de vencimiento", factura["fecha_vencimiento"]),
-        ("Estado", factura["estado"]),
-        ("Fecha de pago", "Pendiente de pago" if pd.isna(factura["fecha_pago"]) or not factura["fecha_pago"] else factura["fecha_pago"])
+        (t('Proveedor'), factura["proveedor"]),
+        (t('Número de factura'), factura["numero_proveedor"]),
+        (t('Pedido asociado'), factura["pedido"]),
+        (t('Fecha de emisión'), factura["fecha_emision"]),
+        (t('Fecha de vencimiento'), factura["fecha_vencimiento"]),
+        (t('Estado'), t(factura["estado"])),
+        (t('Fecha de pago'), t('Pendiente de pago') if pd.isna(factura["fecha_pago"]) or not factura["fecha_pago"] else factura["fecha_pago"])
     ]
 
     y = alto - 215
@@ -979,13 +985,13 @@ def generar_pdf_factura(factura):
     y -= 20
 
     pdf.setFont("Helvetica-Bold", 16)
-    pdf.drawString(45, y, "Resumen económico")
+    pdf.drawString(45, y, t('Resumen económico'))
 
     y -= 40
 
     importes = [
-        ("Base imponible", factura["base_imponible"]),
-        (f"IVA ({factura['iva']:g} %)", factura["cuota_iva"])
+        (t('Base imponible'), factura["base_imponible"]),
+        ((f"VAT ({factura['iva']:g} %)" if en_ingles else f"IVA ({factura['iva']:g} %)"), factura["cuota_iva"])
     ]
 
     for etiqueta, importe in importes:
@@ -1010,7 +1016,7 @@ def generar_pdf_factura(factura):
     pdf.setFillColor(HexColor("#FFFFFF"))
     pdf.setFont("Helvetica-Bold", 14)
 
-    pdf.drawString(60, y, "IMPORTE TOTAL")
+    pdf.drawString(60, y, t('IMPORTE TOTAL'))
 
     pdf.drawRightString(
         ancho - 60, y,
@@ -1024,14 +1030,14 @@ def generar_pdf_factura(factura):
 
     pdf.drawCentredString(
         ancho / 2, 55,
-        "BOIX ERP | Sistema de gestión empresarial"
+        t('BOIX ERP | Sistema de gestión empresarial')
     )
 
     pdf.setFont("Helvetica", 8)
 
     pdf.drawCentredString(
         ancho / 2, 40,
-        "Documento de control interno. No sustituye a la factura original."
+        t('Documento de control interno. No sustituye a la factura original.')
     )
 
     pdf.showPage()
@@ -1039,4 +1045,61 @@ def generar_pdf_factura(factura):
 
     buffer.seek(0)
 
+    return buffer.getvalue()
+
+
+def generar_pdf_albaran(albaran, lineas, *, en_ingles=False):
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import (
+        LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle,
+    )
+
+    def tr(es, en):
+        return en if en_ingles else es
+
+    titulo = tr("Registro de albarán de entrada", "Incoming delivery note record")
+    buffer = BytesIO()
+    estilos = getSampleStyleSheet()
+    documento = SimpleDocTemplate(
+        buffer, pagesize=A4, title=f"{titulo} {albaran['numero']}"
+    )
+    elementos = [
+        Paragraph(f"BOIX ERP · {titulo}", estilos["Title"])
+    ]
+
+    for etiqueta, valor in (
+        (tr("Número del proveedor", "Supplier delivery note number"), albaran["numero"]),
+        (tr("Fecha", "Date"), date.fromisoformat(albaran["fecha"]).strftime("%d/%m/%Y")),
+        (tr("Proveedor", "Supplier"), albaran["proveedor"]),
+        (tr("Pedido", "Purchase order"), albaran["referencia_pedido"]),
+    ):
+        elementos.append(
+            Paragraph(f"<b>{etiqueta}:</b> {escape(str(valor))}", estilos["Normal"])
+        )
+
+    filas = [[tr("Producto", "Product"), tr("Cantidad", "Quantity")]]
+    filas.extend(
+        [Paragraph(escape(str(producto)), estilos["Normal"]), str(cantidad)]
+        for producto, cantidad in lineas.itertuples(index=False, name=None)
+    )
+    tabla = LongTable(filas, colWidths=[documento.width - 85, 85], repeatRows=1)
+    tabla.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), HexColor("#10243A")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), HexColor("#FFFFFF")),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [HexColor("#F0F4F8"), HexColor("#FFFFFF")]),
+    ]))
+    elementos.extend([Spacer(1, 16), tabla])
+
+    if albaran["observaciones"]:
+        observaciones = escape(albaran["observaciones"]).replace("\n", "<br/>")
+        elementos.extend([
+            Spacer(1, 16),
+            Paragraph(tr("Observaciones", "Notes"), estilos["Heading3"]),
+            Paragraph(observaciones, estilos["Normal"]),
+        ])
+
+    documento.build(elementos)
     return buffer.getvalue()
