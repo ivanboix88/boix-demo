@@ -4,6 +4,7 @@ import streamlit as st
 import sqlite3
 from database import conectar
 from modules.idiomas import TRADUCCIONES
+from modules.excel import exportar_pedidos
 from modules.albaranes import (
     crear_tablas_albaranes,
     guardar_albaran,
@@ -1053,6 +1054,30 @@ elif seccion == "Pedidos":
                 pedidos_filtrados,
                 use_container_width=True,
                 hide_index=True
+            )
+
+            pedidos_excel = tabla_visible(pedidos_filtrados).rename(columns={
+                "id": "ID",
+                "referencia": "Referencia",
+                "proveedor": "Proveedor",
+                "fecha_pedido": "Fecha de pedido",
+                "fecha_entrega": "Fecha de entrega",
+                "estado": "Estado",
+                "observaciones": "Observaciones",
+            })
+            st.download_button(
+                tr("Exportar a Excel", "Export to Excel"),
+                data=exportar_pedidos(
+                    pedidos_excel,
+                    tr("Pedidos", "Purchase orders"),
+                    columnas_fecha=(
+                        tr("Fecha de pedido", "Order date"),
+                        tr("Fecha de entrega", "Delivery date"),
+                    ),
+                ),
+                file_name=f"{tr('BOIX_Pedidos', 'BOIX_Purchase_Orders')}_{date.today()}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                on_click="ignore",
             )
 
             st.divider()
