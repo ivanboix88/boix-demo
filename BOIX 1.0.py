@@ -3,8 +3,8 @@ from base64 import b64encode
 import streamlit as st
 import sqlite3
 from database import conectar
+from modules.contabilidad import mostrar_contabilidad, excel_bytes
 from modules.idiomas import TRADUCCIONES
-from modules.excel import exportar_pedidos
 from modules.albaranes import (
     crear_tablas_albaranes,
     guardar_albaran,
@@ -129,6 +129,14 @@ RUTA_LOGO = Path(__file__).resolve().parent / "logo_boix.png"
 
 st.markdown("""
 <style>
+/* Exportaciones Excel */
+.st-key-exportar_pedidos_excel button, .st-key-exportar_contabilidad_excel button {
+    background: #217346 !important; color: white !important;
+    border: 1px solid #217346 !important; border-radius: 8px; font-weight: 600;
+}
+.st-key-exportar_pedidos_excel button:hover, .st-key-exportar_contabilidad_excel button:hover {
+    background: #185936 !important; border-color: #185936 !important;
+}
 /* Navegación */
 section[data-testid="stSidebar"] {
     background: linear-gradient(165deg, #10243a 10%, #152e47 100%);
@@ -294,7 +302,7 @@ with st.sidebar:
         logo = b64encode(RUTA_LOGO.read_bytes()).decode("ascii")
         marca = (
             f'<img src="data:image/png;base64,{logo}" alt="BOIX ERP" '
-            'width="140" height="140" style="object-fit:contain;max-width:100%">'
+            'width="200" height="200" style="object-fit:contain;max-width:100%;height:auto">'
         )
     else:
         marca = "<strong>BOIX ERP</strong>"
@@ -316,7 +324,8 @@ with st.sidebar:
         ("Albaranes", ":material/local_shipping:"),
         ("Inventario", ":material/warehouse:"),
         ("Facturación", ":material/receipt_long:"),
-        ("Incidencias", ":material/report_problem:")
+        ("Incidencias", ":material/report_problem:"),
+        ("Contabilidad", ":material/account_balance:")
     ]
 
     if "seccion_actual" not in st.session_state:
@@ -331,6 +340,7 @@ with st.sidebar:
         "Inventario": "Inventory",
         "Facturación": "Invoicing",
         "Incidencias": "Issues",
+        "Contabilidad": "Accounting",
     }
 
     for nombre, icono in opciones_menu:
@@ -1049,35 +1059,31 @@ elif seccion == "Pedidos":
                     pedidos_filtrados["estado"] == filtro_estado
                 ]
 
+            with st.expander(tr("Exportación de pedidos", "Purchase order export"), expanded=True):
+                fechas = pd.to_datetime(pedidos_filtrados["fecha_pedido"], errors="coerce")
+                validas = fechas.dropna()
+                inicio_default = validas.min().date() if not validas.empty else date.today()
+                fin_default = validas.max().date() if not validas.empty else date.today()
+                c1, c2 = st.columns(2)
+                inicio = c1.date_input(tr("Desde", "From"), inicio_default, key="excel_pedidos_desde")
+                fin = c2.date_input(tr("Hasta", "To"), fin_default, key="excel_pedidos_hasta")
+                if inicio > fin:
+                    st.warning(tr("La fecha inicial debe ser anterior a la final.", "The start date must not be after the end date."))
+                else:
+                    exportacion = pedidos_filtrados.loc[fechas.dt.date.between(inicio, fin)].copy()
+                    st.download_button(
+                        tr("Exportar pedidos a Excel", "Export purchase orders to Excel"),
+                        data=excel_bytes({tr("Pedidos", "Purchase orders"): tabla_visible(exportacion)}),
+                        file_name=f"BOIX_Pedidos_{inicio}_{fin}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        key="exportar_pedidos_excel", use_container_width=True,
+                        disabled=exportacion.empty, icon=":material/download:")
+
             st.caption(tr(f'Pedidos encontrados: {len(pedidos_filtrados)}', f'Purchase orders found: {len(pedidos_filtrados)}'))
             mostrar_tabla(
                 pedidos_filtrados,
                 use_container_width=True,
                 hide_index=True
-            )
-
-            pedidos_excel = tabla_visible(pedidos_filtrados).rename(columns={
-                "id": "ID",
-                "referencia": "Referencia",
-                "proveedor": "Proveedor",
-                "fecha_pedido": "Fecha de pedido",
-                "fecha_entrega": "Fecha de entrega",
-                "estado": "Estado",
-                "observaciones": "Observaciones",
-            })
-            st.download_button(
-                tr("Exportar a Excel", "Export to Excel"),
-                data=exportar_pedidos(
-                    pedidos_excel,
-                    tr("Pedidos", "Purchase orders"),
-                    columnas_fecha=(
-                        tr("Fecha de pedido", "Order date"),
-                        tr("Fecha de entrega", "Delivery date"),
-                    ),
-                ),
-                file_name=f"{tr('BOIX_Pedidos', 'BOIX_Purchase_Orders')}_{date.today()}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                on_click="ignore",
             )
 
             st.divider()
@@ -2893,3 +2899,7 @@ elif seccion == "Incidencias":
                         )
 
                         st.rerun()
+
+
+elif seccion == "Contabilidad":
+    mostrar_contabilidad(en_ingles)
