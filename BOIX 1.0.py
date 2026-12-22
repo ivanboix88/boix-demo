@@ -1188,81 +1188,91 @@ elif seccion == "Pedidos":
                 for _, fila in proveedores.iterrows()
             }
 
-            with st.form("form_nuevo_pedido", clear_on_submit=True):
-                referencia = generar_referencia_pedido()
-                st.text_input(
-                    texto('Referencia automática'),
-                    value=referencia,
-                    disabled=True
+            if st.session_state.pop("reiniciar_selectores_nuevo_pedido", False):
+                for campo in (
+                    "producto", "proveedor", "producto_anterior", "fecha",
+                    "entrega", "descripcion", "cantidad", "precio", "estado",
+                    "observaciones",
+                ):
+                    st.session_state.pop(f"nuevo_pedido_{campo}", None)
+
+            inventario_pedidos = obtener_inventario()
+            opciones_inventario = {"Introducir producto manualmente": None}
+            for _, fila in inventario_pedidos.iterrows():
+                opciones_inventario[f"{fila['referencia']} · {fila['producto']}"] = int(fila["id"])
+
+            seleccion_producto = st.selectbox(
+                texto('Producto del inventario'),
+                list(opciones_inventario),
+                format_func=texto,
+                key="nuevo_pedido_producto"
+            )
+            producto_id = opciones_inventario[seleccion_producto]
+            registro_producto = (
+                inventario_pedidos.loc[inventario_pedidos["id"] == producto_id].iloc[0]
+                if producto_id is not None else None
+            )
+
+            if producto_id != st.session_state.get("nuevo_pedido_producto_anterior"):
+                st.session_state.nuevo_pedido_producto_anterior = producto_id
+                st.session_state.nuevo_pedido_precio = (
+                    float(registro_producto["precio_unitario"])
+                    if registro_producto is not None else 0.0
                 )
 
-                proveedor_nombre = st.selectbox(texto('Proveedor *'), list(proveedor_opciones.keys()), format_func=texto)
-                fecha_pedido = st.date_input(texto('Fecha de pedido'), value=date.today())
-                fecha_entrega = st.date_input(texto('Fecha prevista de entrega (opcional)'), value=None)
+            proveedor_nombre = st.selectbox(
+                texto('Proveedor *'),
+                list(proveedor_opciones),
+                format_func=texto,
+                key="nuevo_pedido_proveedor"
+            )
 
-                inventario_pedidos = obtener_inventario()
+            referencia = generar_referencia_pedido()
+            st.text_input(
+                texto('Referencia automática'),
+                value=referencia,
+                disabled=True
+            )
 
-                opciones_inventario = {
-                    "Introducir producto manualmente": None
-                }
+            fecha_pedido = st.date_input(texto('Fecha de pedido'), value=date.today(), key='nuevo_pedido_fecha')
+            fecha_entrega = st.date_input(texto('Fecha prevista de entrega (opcional)'), value=None, key='nuevo_pedido_entrega')
+            producto_manual = st.text_input(
+                texto('Descripción (solo para productos manuales)'), key='nuevo_pedido_descripcion'
+            )
+            producto = registro_producto["producto"] if registro_producto is not None else producto_manual
+            cantidad = st.number_input(texto('Cantidad *'), min_value=0.01, value=1.0, step=1.0, key='nuevo_pedido_cantidad')
+            precio_unitario = st.number_input(texto('Precio unitario (€) *'), min_value=0.0, step=0.5, key='nuevo_pedido_precio')
+            estado = st.selectbox(texto('Estado inicial'), ["Pendiente", "En preparación", "Enviado", "Entregado", "Cancelado"], format_func=texto, key='nuevo_pedido_estado')
+            observaciones = st.text_area(texto('Observaciones'), key='nuevo_pedido_observaciones')
 
-                for _, fila in inventario_pedidos.iterrows():
-                    opciones_inventario[
-                        f"{fila['referencia']} · {fila['producto']}"
-                    ] = int(fila["id"])
+            importe_estimado = cantidad * precio_unitario
+            st.caption(tr(f'Importe calculado: {importe_estimado:,.2f} €', f'Estimated total: {importe_estimado:,.2f} €'))
 
-                seleccion_producto = st.selectbox(
-                    texto('Producto del inventario'),
-                    list(opciones_inventario.keys()), format_func=texto
-                )
+            crear = st.button(texto('Guardar pedido'), use_container_width=True)
 
-                producto_id = opciones_inventario[seleccion_producto]
-
-                producto_manual = st.text_input(
-                    texto('Descripción (solo para productos manuales)')
-                )
-
-                if producto_id is not None:
-                    registro_producto = inventario_pedidos[
-                        inventario_pedidos["id"] == producto_id
-                    ].iloc[0]
-
-                    producto = registro_producto["producto"]
+            if crear:
+                if not producto.strip():
+                    st.error(texto('La descripción del producto es obligatoria.'))
                 else:
-                    producto = producto_manual
-                cantidad = st.number_input(texto('Cantidad *'), min_value=0.01, value=1.0, step=1.0)
-                precio_unitario = st.number_input(texto('Precio unitario (€) *'), min_value=0.0, value=0.0, step=0.5)
-                estado = st.selectbox(texto('Estado inicial'), ["Pendiente", "En preparación", "Enviado", "Entregado", "Cancelado"], format_func=texto)
-                observaciones = st.text_area(texto('Observaciones'))
+                    try:
+                        guardar_pedido(
+                            referencia,
+                            proveedor_opciones[proveedor_nombre],
+                            fecha_pedido,
+                            fecha_entrega,
+                            estado,
+                            observaciones.strip(),
+                            producto.strip(),
+                            cantidad,
+                            precio_unitario,
+                            producto_id
+                        )
 
-                importe_estimado = cantidad * precio_unitario
-                st.caption(tr(f'Importe calculado: {importe_estimado:,.2f} €', f'Estimated total: {importe_estimado:,.2f} €'))
-
-                crear = st.form_submit_button(texto('Guardar pedido'), use_container_width=True)
-
-                if crear:
-                    if not producto.strip():
-                        st.error(texto('La descripción del producto es obligatoria.'))
-                    else:
-                        try:
-                        
-                            guardar_pedido(
-                                referencia,
-                                proveedor_opciones[proveedor_nombre],
-                                fecha_pedido,
-                                fecha_entrega,
-                                estado,
-                                observaciones.strip(),
-                                producto.strip(),
-                                cantidad,
-                                precio_unitario,
-                                producto_id
-                            )
-
-                            st.success(texto('Pedido guardado correctamente.'))
-                            st.rerun()
-                        except sqlite3.IntegrityError:
-                            st.error(texto('Ya existe un pedido con esa referencia. Inténtalo de nuevo.'))
+                        st.session_state.reiniciar_selectores_nuevo_pedido = True
+                        st.success(texto('Pedido guardado correctamente.'))
+                        st.rerun()
+                    except sqlite3.IntegrityError:
+                        st.error(texto('Ya existe un pedido con esa referencia. Inténtalo de nuevo.'))
 
 
 
