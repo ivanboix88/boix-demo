@@ -1046,6 +1046,15 @@ elif seccion == "Pedidos":
     with pestaña1:
         st.subheader(texto('Directorio de pedidos'))
 
+        st.components.v1.html(
+            '<a href="boixpedidos://abrir" '
+            'style="font: 600 16px system-ui; color: #fff; background: #186b43; '
+            'display: inline-block; padding: 8px 14px; border-radius: 8px; text-decoration: none;">'
+            + tr("Abrir BOIX PEDIDOS en Excel", "Open BOIX PEDIDOS in Excel")
+            + "</a>",
+            height=45,
+        )
+
         if pedidos.empty:
             st.info(texto('Todavía no hay pedidos registrados.'))
         else:
