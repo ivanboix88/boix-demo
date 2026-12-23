@@ -302,7 +302,7 @@ with st.sidebar:
         logo = b64encode(RUTA_LOGO.read_bytes()).decode("ascii")
         marca = (
             f'<img src="data:image/png;base64,{logo}" alt="BOIX ERP" '
-            'width="200" height="200" style="object-fit:contain;max-width:100%;height:auto">'
+            'width="224" height="224" style="object-fit:contain;max-width:100%;height:auto">'
         )
     else:
         marca = "<strong>BOIX ERP</strong>"
@@ -1219,6 +1219,17 @@ elif seccion == "Pedidos":
                     float(registro_producto["precio_unitario"])
                     if registro_producto is not None else 0.0
                 )
+                proveedor_asociado = (
+                    registro_producto["proveedor_id"]
+                    if registro_producto is not None else None
+                )
+                proveedor_predeterminado = next(
+                    (nombre for nombre, identificador in proveedor_opciones.items()
+                     if pd.notna(proveedor_asociado) and identificador == proveedor_asociado),
+                    None,
+                )
+                if proveedor_predeterminado is not None:
+                    st.session_state.nuevo_pedido_proveedor = proveedor_predeterminado
 
             proveedor_nombre = st.selectbox(
                 texto('Proveedor *'),
