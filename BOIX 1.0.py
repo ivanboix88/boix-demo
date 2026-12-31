@@ -1,8 +1,9 @@
-from base64 import b64encode
-
-import streamlit as st
+from pathlib import Path
 import sqlite3
-from database import conectar
+import streamlit as st
+ROOT = Path(__file__).resolve().parent
+from base64 import b64encode
+import streamlit as st
 from modules.contabilidad import mostrar_contabilidad, excel_bytes
 from modules.idiomas import TRADUCCIONES
 from modules.albaranes import (
@@ -42,7 +43,7 @@ from modules.movimientos import (
 from modules.pedidos import (
     crear_tabla_pedidos,
     generar_referencia_pedido,
-    obtener_pedidos,
+    obtener_pedidos as obtener_pedidos_original,
     obtener_pedido_por_id
 )
 import pandas as pd
@@ -92,6 +93,41 @@ st.set_page_config(
     layout="wide"
 )
 
+st.caption("DEMO · Datos ficticios / Fictional data · Cambios privados por sesión / Private session changes")
+
+# Intro visual: una vez por sesión, sin modificar datos ni sincronización.
+if not st.session_state.get("boix_intro_vista", False):
+    import time
+    _intro_logo = ROOT / "logo_boix.png"
+    try:
+        _intro_marca = (f'<img class="boix-splash-logo" src="data:image/png;base64,{b64encode(_intro_logo.read_bytes()).decode("ascii")}" alt="BOIX ERP">')
+    except OSError:
+        _intro_marca = '<div class="boix-splash-word">BOIX</div>'
+    _intro = st.empty()
+    _intro.markdown('''
+<style>
+.boix-splash {position:fixed;inset:0;z-index:999999;background:#10243A;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff;font-family:Arial,sans-serif;pointer-events:auto;animation:boix-fade 2.5s ease both;}
+.boix-splash-logo {width:min(560px,85vw);height:min(380px,43vh);object-fit:contain;}
+.boix-splash-word {font-size:clamp(80px,13vw,160px);font-weight:800;letter-spacing:8px;}
+.boix-splash-title {font-size:clamp(22px,3.8vw,48px);font-weight:600;letter-spacing:2px;margin:12px 20px;}
+.boix-splash-author {font-size:clamp(20px,3vw,36px);color:#c6d9e8;margin:8px 0 36px;}
+.boix-splash-track {width:min(540px,80vw);height:7px;background:#35516b;border-radius:4px;overflow:hidden;}
+.boix-splash-fill {height:100%;background:#76c8f4;transform-origin:left;animation:boix-load 2.35s ease-out both;}
+.boix-splash-status {font-size:clamp(14px,1.8vw,22px);letter-spacing:3px;color:#b9d1e4;margin-top:15px;}
+@keyframes boix-load {from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes boix-fade {0%,94%{opacity:1}100%{opacity:0}}
+</style>
+<div class="boix-splash" role="status" aria-label="Initializing BOIX ERP">''' + _intro_marca + '''
+<div class="boix-splash-title">ENTERPRISE RESOURCE PLANNING</div>
+<div class="boix-splash-author">Developed by Iván Boix Molina</div>
+<div class="boix-splash-track"><div class="boix-splash-fill"></div></div>
+<div class="boix-splash-status">INITIALIZING SYSTEM...</div>
+</div>
+''', unsafe_allow_html=True)
+    time.sleep(2.5)
+    _intro.empty()
+    st.session_state["boix_intro_vista"] = True
+
 st.markdown("""
 <style>
 .stApp {
@@ -123,7 +159,7 @@ crear_tabla_facturas()
 crear_tabla_incidencias()
 
 
-RUTA_LOGO = Path(__file__).resolve().parent / "logo_boix.png"
+RUTA_LOGO = ROOT / "logo_boix.png"
 
 
 
@@ -279,6 +315,25 @@ def mostrar_tabla(tabla, *, column_config=None, **opciones):
             configuracion[texto(columna)] = traducido
         column_config = configuracion
     return st.dataframe(tabla_visible(tabla), column_config=column_config, **opciones)
+
+
+# Importe neto del pedido: suma de todas las líneas, no solo de lo recibido.
+TRADUCCIONES["importe_pedido"] = "Order amount"
+
+def obtener_pedidos():
+    pedidos = obtener_pedidos_original().copy()
+    conexion = conectar()
+    try:
+        importes = pd.read_sql_query("""
+            SELECT pedido_id, ROUND(SUM(cantidad * precio_unitario), 2) AS importe_pedido
+            FROM lineas_pedido GROUP BY pedido_id
+        """, conexion)
+    finally:
+        conexion.close()
+    pedidos["importe_pedido"] = pedidos["id"].map(
+        importes.set_index("pedido_id")["importe_pedido"]
+    ).fillna(0.0).astype(float)
+    return pedidos
 
 
 def cambiar_idioma():
@@ -1042,7 +1097,6 @@ elif seccion == "Pedidos":
     pedidos = obtener_pedidos()
     proveedores = obtener_proveedores()
 
-
     with pestaña1:
         st.subheader(texto('Directorio de pedidos'))
 
@@ -1059,7 +1113,9 @@ elif seccion == "Pedidos":
                     pedidos_filtrados["estado"] == filtro_estado
                 ]
 
-            with st.expander(tr("Exportación de pedidos", "Purchase order export"), expanded=True):
+            st.download_button(tr("Descargar Excel actualizado", "Download updated Excel"), data=excel_bytes({"Pedidos": pedidos}), file_name="BOIX_PEDIDOS.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="exportar_pedidos_excel", use_container_width=True)
+
+            with st.expander(tr("Descargar una copia filtrada", "Download a filtered copy"), expanded=False):
                 fechas = pd.to_datetime(pedidos_filtrados["fecha_pedido"], errors="coerce")
                 validas = fechas.dropna()
                 inicio_default = validas.min().date() if not validas.empty else date.today()
@@ -1072,16 +1128,17 @@ elif seccion == "Pedidos":
                 else:
                     exportacion = pedidos_filtrados.loc[fechas.dt.date.between(inicio, fin)].copy()
                     st.download_button(
-                        tr("Exportar pedidos a Excel", "Export purchase orders to Excel"),
+                        tr("Descargar copia en Excel", "Download Excel copy"),
                         data=excel_bytes({tr("Pedidos", "Purchase orders"): tabla_visible(exportacion)}),
                         file_name=f"BOIX_Pedidos_{inicio}_{fin}.xlsx",
                         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        key="exportar_pedidos_excel", use_container_width=True,
+                        key="descargar_copia_pedidos_excel", use_container_width=True,
                         disabled=exportacion.empty, icon=":material/download:")
 
             st.caption(tr(f'Pedidos encontrados: {len(pedidos_filtrados)}', f'Purchase orders found: {len(pedidos_filtrados)}'))
             mostrar_tabla(
                 pedidos_filtrados,
+                column_config={"importe_pedido": st.column_config.NumberColumn(tr("Importe del pedido (€)", "Order amount (€)"), format="%.2f €")},
                 use_container_width=True,
                 hide_index=True
             )
@@ -1118,6 +1175,7 @@ elif seccion == "Pedidos":
                         id_pedido_seleccionado,
                         nuevo_estado
                     )
+
 
                     if nuevo_estado == "Entregado":
                         st.success(
@@ -1197,14 +1255,17 @@ elif seccion == "Pedidos":
                     st.session_state.pop(f"nuevo_pedido_{campo}", None)
 
             inventario_pedidos = obtener_inventario()
-            opciones_inventario = {"Introducir producto manualmente": None}
+            manual = tr("Introducir producto manualmente", "Enter product manually")
+            opciones_inventario = {manual: None}
             for _, fila in inventario_pedidos.iterrows():
                 opciones_inventario[f"{fila['referencia']} · {fila['producto']}"] = int(fila["id"])
 
+            # Las opciones visibles coinciden con las claves del diccionario.
+            if st.session_state.get("nuevo_pedido_producto") not in opciones_inventario:
+                st.session_state["nuevo_pedido_producto"] = manual
             seleccion_producto = st.selectbox(
                 texto('Producto del inventario'),
                 list(opciones_inventario),
-                format_func=texto,
                 key="nuevo_pedido_producto"
             )
             producto_id = opciones_inventario[seleccion_producto]
@@ -1253,7 +1314,11 @@ elif seccion == "Pedidos":
             producto = registro_producto["producto"] if registro_producto is not None else producto_manual
             cantidad = st.number_input(texto('Cantidad *'), min_value=0.01, value=1.0, step=1.0, key='nuevo_pedido_cantidad')
             precio_unitario = st.number_input(texto('Precio unitario (€) *'), min_value=0.0, step=0.5, key='nuevo_pedido_precio')
-            estado = st.selectbox(texto('Estado inicial'), ["Pendiente", "En preparación", "Enviado", "Entregado", "Cancelado"], format_func=texto, key='nuevo_pedido_estado')
+            estados_nuevo = {texto(e): e for e in ("Pendiente", "En preparación", "Enviado", "Entregado", "Cancelado")}
+            if st.session_state.get("nuevo_pedido_estado") not in estados_nuevo:
+                st.session_state["nuevo_pedido_estado"] = texto("Pendiente")
+            estado_visible = st.selectbox(texto('Estado inicial'), list(estados_nuevo), key='nuevo_pedido_estado')
+            estado = estados_nuevo[estado_visible]
             observaciones = st.text_area(texto('Observaciones'), key='nuevo_pedido_observaciones')
 
             importe_estimado = cantidad * precio_unitario
@@ -1278,6 +1343,7 @@ elif seccion == "Pedidos":
                             precio_unitario,
                             producto_id
                         )
+
 
                         st.session_state.reiniciar_selectores_nuevo_pedido = True
                         st.success(texto('Pedido guardado correctamente.'))
@@ -1402,6 +1468,7 @@ elif seccion == "Pedidos":
                                     cantidad_editar,
                                     precio_editar
                                 )
+
                                 st.success(texto('Pedido actualizado correctamente.'))
                                 st.rerun()
 
@@ -1455,6 +1522,7 @@ section[data-testid="stSidebar"] div.stButton button {
                     if confirmar_eliminacion:
                         try:
                             eliminar_pedido(id_editar)
+
                             st.success(texto('Pedido eliminado correctamente.'))
                             st.rerun()
 
@@ -1507,6 +1575,7 @@ elif seccion == "Albaranes":
                 if st.form_submit_button(tr("Registrar albarán", "Record delivery note"), type="primary"):
                     try:
                         guardar_albaran(pedido_id, numero, fecha, observaciones)
+
                     except (ValueError, sqlite3.Error) as error:
                         errores_en = {
                             "Introduce el número de albarán del proveedor.":
