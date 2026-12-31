@@ -3,7 +3,7 @@ import sqlite3
 import streamlit as st
 ROOT = Path(__file__).resolve().parent
 from base64 import b64encode
-import streamlit as st
+from database import conectar
 from modules.contabilidad import mostrar_contabilidad, excel_bytes
 from modules.idiomas import TRADUCCIONES
 from modules.albaranes import (
